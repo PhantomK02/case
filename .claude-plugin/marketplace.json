@@ -1,0 +1,11 @@
+{
+  "name": "case-local",
+  "owner": { "name": "PhantomK02" },
+  "plugins": [
+    {
+      "name": "case",
+      "source": "./plugin",
+      "description": "CASE agents: pm, developer, git-manager, researcher, refutador and optional modules"
+    }
+  ]
+}

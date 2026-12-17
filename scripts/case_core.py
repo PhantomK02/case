@@ -1,0 +1,269 @@
+"""CASE core: configuration, vaults and projects. Standard library only (Python 3.11+).
+
+A vault is a local folder with `projects/<slug>/`. A project folder holds `project.toml`, `project.md`,
+`tasks/`, `research/` and `journal/`, and is also the workspace where agent sessions run.
+The slug is the folder name; it must be unique across all vaults.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parent.parent
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,9}$")
+TASK_STATUSES = ("backlog", "in_progress", "blocked", "review", "done", "superseded")
+PROJECT_STATES = ("active", "paused", "archived")
+GIT_PROVIDERS = ("github", "bitbucket", "none")
+RULE_LEVELS = ("info", "warn", "block")
+
+
+class CaseError(Exception):
+    """A user-facing error: the message is shown as is."""
+
+
+@dataclass(frozen=True)
+class Vault:
+    id: str
+    name: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class Repo:
+    name: str
+    path: Path
+    test_command: str = ""
+
+
+@dataclass(frozen=True)
+class Rule:
+    text: str
+    level: str
+    deny: tuple[str, ...] = ()
+
+
+@dataclass
+class Project:
+    slug: str
+    name: str
+    prefix: str
+    state: str
+    git_provider: str
+    commit_email: str
+    vault: Vault
+    dir: Path
+    repos: list[Repo] = field(default_factory=list)
+    rules: list[Rule] = field(default_factory=list)
+
+
+# --- configuration -----------------------------------------------------------------------------------
+
+def config_path() -> Path:
+    return Path(os.environ.get("CASE_CONFIG") or ENGINE / "config.toml")
+
+
+def load_vaults(path: Path | None = None) -> list[Vault]:
+    path = path or config_path()
+    if not path.exists():
+        raise CaseError(f"No CASE configuration found. Copy config.example.toml to {path.name} and edit it.")
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise CaseError(f"Invalid {path.name}: {exc}") from None
+    vaults: list[Vault] = []
+    seen: set[str] = set()
+    for i, raw in enumerate(data.get("vaults", [])):
+        vid = str(raw.get("id", ""))
+        if not SLUG_RE.match(vid):
+            raise CaseError(f"{path.name}: vaults[{i}].id must be lowercase letters, digits and dashes")
+        if vid in seen:
+            raise CaseError(f"{path.name}: duplicate vault id '{vid}'")
+        seen.add(vid)
+        if not raw.get("path"):
+            raise CaseError(f"{path.name}: vault '{vid}' has no path")
+        vpath = Path(raw["path"]).expanduser()
+        if not vpath.is_absolute():
+            vpath = path.parent / vpath
+        vaults.append(Vault(vid, str(raw.get("name") or vid), vpath.resolve()))
+    if not vaults:
+        raise CaseError(f"{path.name} defines no [[vaults]]")
+    return vaults
+
+
+@dataclass(frozen=True)
+class Shared:
+    """A folder outside the vaults that every session may use: a notes inbox, a design library…"""
+    id: str
+    path: Path
+    access: str  # "read" or "write"
+
+
+def _load_toml(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise CaseError(f"Invalid {path.name}: {exc}") from None
+
+
+def _abs(raw: str, base: Path) -> Path:
+    p = Path(raw).expanduser()
+    return (p if p.is_absolute() else base / p).resolve()
+
+
+def load_shared(path: Path | None = None) -> list[Shared]:
+    path = path or config_path()
+    out = []
+    for i, raw in enumerate(_load_toml(path).get("shared", [])):
+        sid, access = str(raw.get("id", "")), raw.get("access", "read")
+        if not SLUG_RE.match(sid) or not raw.get("path"):
+            raise CaseError(f"{path.name}: shared[{i}] needs an id (lowercase, dashes) and a path")
+        if access not in ("read", "write"):
+            raise CaseError(f"{path.name}: shared '{sid}' access must be read or write")
+        out.append(Shared(sid, _abs(raw["path"], path.parent), access))
+    return out
+
+
+GEMINI_ROLES = ("refuter", "code_review", "red_team", "research", "image", "cheap")
+
+
+def load_gemini(path: Path | None = None) -> dict[str, str]:
+    """[gemini] in config.toml: the Gemini model for each role CASE hands to the other model family."""
+    path = path or config_path()
+    table = _load_toml(path).get("gemini", {})
+    if not isinstance(table, dict):
+        raise CaseError(f"{path.name}: [gemini] must be a table of role = \"model\"")
+    out = {}
+    for role, model in table.items():
+        if role not in GEMINI_ROLES:
+            raise CaseError(f"{path.name}: unknown [gemini] role '{role}' (known: {', '.join(GEMINI_ROLES)})")
+        if not isinstance(model, str) or not model.strip():
+            raise CaseError(f"{path.name}: [gemini] {role} must be a model name")
+        out[role] = model.strip()
+    return out
+
+
+def hub_dir(path: Path | None = None) -> Path:
+    """The CASE hub: the workspace for what spans projects (briefings, the daily close of all projects)."""
+    path = path or config_path()
+    return _abs(_load_toml(path).get("hub", {}).get("path", "case-hub"), path.parent)
+
+
+# --- projects ----------------------------------------------------------------------------------------
+
+def validate_project_data(data: dict, slug: str) -> list[str]:
+    """Problems in a parsed project.toml (empty list if valid)."""
+    problems = []
+    if not SLUG_RE.match(slug):
+        problems.append(f"folder name '{slug}' is not a valid slug (lowercase letters, digits and dashes)")
+    if not isinstance(data.get("name"), str) or not data["name"].strip():
+        problems.append("name is required")
+    if not PREFIX_RE.match(str(data.get("prefix", ""))):
+        problems.append("prefix must be 1-10 uppercase letters or digits, starting with a letter")
+    if data.get("state", "active") not in PROJECT_STATES:
+        problems.append(f"state must be one of {', '.join(PROJECT_STATES)}")
+    if data.get("git_provider", "none") not in GIT_PROVIDERS:
+        problems.append(f"git_provider must be one of {', '.join(GIT_PROVIDERS)}")
+    names = set()
+    for i, repo in enumerate(data.get("repos", [])):
+        if not repo.get("name") or not repo.get("path"):
+            problems.append(f"repos[{i}] needs name and path")
+        elif repo["name"] in names:
+            problems.append(f"duplicate repo name '{repo['name']}'")
+        if not isinstance(repo.get("test_command", ""), str):
+            problems.append(f"repos[{i}].test_command must be a string")
+        names.add(repo.get("name"))
+    for i, rule in enumerate(data.get("rules", [])):
+        if not rule.get("text"):
+            problems.append(f"rules[{i}] needs text")
+        if rule.get("level", "info") not in RULE_LEVELS:
+            problems.append(f"rules[{i}].level must be one of {', '.join(RULE_LEVELS)}")
+        for pattern in rule.get("deny", []):
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                problems.append(f"rules[{i}].deny '{pattern}': {exc}")
+    return problems
+
+
+def load_project(vault: Vault, folder: Path) -> Project:
+    toml = folder / "project.toml"
+    try:
+        data = tomllib.loads(toml.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise CaseError(f"{vault.id}/{folder.name}/project.toml: {exc}") from None
+    problems = validate_project_data(data, folder.name)
+    if problems:
+        raise CaseError(f"{vault.id}/{folder.name}/project.toml: " + "; ".join(problems))
+    repos = []
+    for raw in data.get("repos", []):
+        rpath = Path(raw["path"]).expanduser()
+        repos.append(Repo(raw["name"], (rpath if rpath.is_absolute() else folder / rpath).resolve(),
+                          raw.get("test_command", "").strip()))
+    rules = [Rule(r["text"], r.get("level", "info"), tuple(r.get("deny", []))) for r in data.get("rules", [])]
+    return Project(
+        slug=folder.name, name=data["name"].strip(), prefix=data["prefix"],
+        state=data.get("state", "active"), git_provider=data.get("git_provider", "none"),
+        commit_email=str(data.get("commit_email", "")), vault=vault, dir=folder.resolve(),
+        repos=repos, rules=rules,
+    )
+
+
+def scan(vaults: list[Vault]) -> tuple[list[Project], list[tuple[str, str]]]:
+    """All valid projects and the errors found, as (vault id, message). Never raises for a bad project."""
+    projects: list[Project] = []
+    errors: list[tuple[str, str]] = []
+    for vault in vaults:
+        root = vault.path / "projects"
+        if not root.is_dir():
+            errors.append((vault.id, "vault has no projects/ folder or cannot be read"))
+            continue
+        for folder in sorted(p for p in root.iterdir() if p.is_dir() and (p / "project.toml").exists()):
+            try:
+                projects.append(load_project(vault, folder))
+            except CaseError as exc:
+                errors.append((vault.id, str(exc)))
+    by_slug: dict[str, Project] = {}
+    by_prefix: dict[str, Project] = {}
+    unique: list[Project] = []
+    for p in projects:
+        if p.slug in by_slug:
+            errors.append((p.vault.id, f"project '{p.slug}' also exists in vault '{by_slug[p.slug].vault.id}'"))
+            continue
+        if p.prefix in by_prefix:
+            errors.append((p.vault.id, f"project '{p.slug}' reuses prefix {p.prefix} of '{by_prefix[p.prefix].slug}'"))
+            continue
+        by_slug[p.slug], by_prefix[p.prefix] = p, p
+        unique.append(p)
+    return unique, errors
+
+
+def find_project(slug: str, vaults: list[Vault] | None = None) -> Project:
+    if not SLUG_RE.match(slug or ""):
+        raise CaseError(f"'{slug}' is not a valid project slug")
+    projects, errors = scan(vaults if vaults is not None else load_vaults())
+    for p in projects:
+        if p.slug == slug:
+            return p
+    detail = next((m for _, m in errors if f"'{slug}'" in m or f"/{slug}/" in m), "")
+    known = ", ".join(p.slug for p in projects) or "none"
+    raise CaseError(f"Unknown project '{slug}'. " + (f"{detail} " if detail else "") + f"Known projects: {known}.")
+
+
+# --- helpers -----------------------------------------------------------------------------------------
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath([os.path.normcase(path), os.path.normcase(root)]) == os.path.normcase(root)
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def claude_memory_dir(project_dir: Path) -> Path:
+    """Folder where Claude Code keeps the auto-memory of a session started in project_dir."""
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(project_dir)) / "memory"

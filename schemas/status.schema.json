@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/PhantomK02/case/schemas/status.schema.json",
+  "title": "CASE status",
+  "description": "Output of `case.py status --json`. Read-only, no local paths. Contract with TARS HUD.",
+  "type": "object",
+  "required": ["schema_version", "generated_at", "vaults", "projects", "errors"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "vaults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/$defs/slug" }, "name": { "type": "string" } }
+      }
+    },
+    "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["vault", "message"],
+        "additionalProperties": false,
+        "properties": { "vault": { "type": "string" }, "message": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "date": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "pr": {
+      "type": ["object", "null"],
+      "required": ["number", "url", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "number": { "type": ["integer", "null"] },
+        "url": { "type": "string" },
+        "state": { "enum": ["open", "merged", "declined", "unknown"] }
+      }
+    },
+    "project": {
+      "type": "object",
+      "required": ["slug", "name", "vault", "prefix", "state", "git_provider", "rules", "current_task", "tasks", "repos", "journal", "research"],
+      "additionalProperties": false,
+      "properties": {
+        "slug": { "$ref": "#/$defs/slug" },
+        "name": { "type": "string" },
+        "vault": { "$ref": "#/$defs/slug" },
+        "prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{0,9}$" },
+        "state": { "enum": ["active", "paused", "archived"] },
+        "git_provider": { "enum": ["github", "bitbucket", "none"] },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["text", "level"],
+            "additionalProperties": false,
+            "properties": { "text": { "type": "string" }, "level": { "enum": ["info", "warn", "block"] } }
+          }
+        },
+        "current_task": { "type": ["string", "null"] },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "status", "priority", "agent", "updated", "branch", "pr"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "status": { "enum": ["backlog", "in_progress", "blocked", "review", "done", "superseded"] },
+              "priority": { "enum": ["low", "medium", "high"] },
+              "agent": { "type": ["string", "null"] },
+              "updated": { "$ref": "#/$defs/date" },
+              "branch": { "type": ["string", "null"] },
+              "pr": { "$ref": "#/$defs/pr" }
+            }
+          }
+        },
+        "repos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "provider", "branch", "url"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "provider": { "enum": ["github", "bitbucket", "none"] },
+              "branch": { "type": ["string", "null"] },
+              "url": { "type": ["string", "null"], "pattern": "^https?://[^@\\s]+$" }
+            }
+          }
+        },
+        "journal": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["date", "summary"],
+            "additionalProperties": false,
+            "properties": { "date": { "$ref": "#/$defs/date" }, "summary": { "type": "string" } }
+          }
+        },
+        "research": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["title", "date"],
+            "additionalProperties": false,
+            "properties": { "title": { "type": "string" }, "date": { "$ref": "#/$defs/date" } }
+          }
+        }
+      }
+    }
+  }
+}

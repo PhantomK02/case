@@ -1,0 +1,14 @@
+{
+  "name": "case",
+  "version": "0.11.1",
+  "description": "Agent system for software projects over a local markdown vault, one compartment per project",
+  "author": {
+    "name": "PhantomK02"
+  },
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "project-management",
+    "knowledge-base"
+  ]
+}

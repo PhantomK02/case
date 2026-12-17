@@ -1,0 +1,37 @@
+# CASE configuration. Copy this file to config.toml (ignored by git) and set your own paths.
+# Relative paths are relative to this file.
+
+# Vaults hold your projects' data and stay on your machine; each one is a folder with projects/<slug>/.
+[[vaults]]
+id = "personal"
+name = "Personal"
+path = "../case-vault-personal"
+
+[[vaults]]
+id = "work"
+name = "Work"
+path = "../case-vault-work"
+
+# The hub is the workspace for what spans projects: briefings and the close of the day across projects.
+# It reads every vault and writes only in its own folder.
+[hub]
+path = "../case-hub"
+
+# Shared folders: outside the vaults, usable from every project session.
+# access = "read" (default) or "write". Optional modules use them; leave them out if you do not need them.
+
+# [[shared]]
+# id = "design-library"      # style guide, base.html, logos and examples, used by html-designer
+# path = "C:/Users/me/design-library"
+# access = "write"
+
+# The second model family (optional): Gemini through the Antigravity CLI (agy), for the checks that should not be
+# done by the same model family as the author. Without this table, CASE uses only the session's model.
+# Models: run `agy models`.
+
+# [gemini]
+# refuter = "gemini-4-neon-high"       # refutes researcher's and optimizer's reports
+# code_review = "gemini-4-neon-high"   # reviews developer's changes
+# red_team = "gemini-4-neon-high"      # read-only offensive security audit (refuted by Claude)
+# research = "gemini-4-neon-medium"    # researcher's second web search (Google)
+# image = "gemini-4-hydrogen-low"      # makes illustrations for html-designer (the image model is agy's own)

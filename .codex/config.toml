@@ -1,0 +1,11 @@
+# Servidores MCP de Codex para este sistema. Hoy ninguno: las PRs de Bitbucket se abren con scripts/bitbucket_pr.py.
+
+# Servidores locales (necesitan uv o Node.js, hoy no instalados en esta máquina):
+#
+# [mcp_servers.git]
+# command = "uvx"
+# args = ["mcp-server-git"]
+#
+# [mcp_servers.filesystem]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "C:/ruta/a/GoodNotes"]

@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Obsidian: third-party plugins (each with its own license) and per-device UI state
+knowledge_base/.obsidian/plugins/
+knowledge_base/.obsidian/workspace*.json
+
+# Local overrides and secrets
+.env
+*.local.json
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Generated output
+artifacts/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local CASE configuration (paths to your vaults)
+config.toml
+*.egg-info/

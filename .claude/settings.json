@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python scripts/sync_codex.py:*)",
+      "Bash(python scripts/html_capture.py:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(python scripts/t3_terminal.py:*)",
+      "Bash(python scripts/case.py:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/hooks/case_guard.py\" --engine-root",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -152,7 +152,8 @@ hook, when Claude Code is not available.
 
 ## Install
 
-You need Python 3.11 or later, git and Claude Code. Developed and tested on Windows; other systems have not been tested yet.
+You need Python 3.11 or later, git and Claude Code. Developed and used on Windows. The tests also pass
+on Linux; macOS has not been tested.
 
 ```text
 git clone https://github.com/PhantomK02/case.git CASE

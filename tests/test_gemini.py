@@ -287,7 +287,7 @@ def test_review_context_gives_gemini_what_a_shell_would(world, monkeypatch):
     write(repo / "notes.txt", "uncommitted\n")
     toml = world["billing"] / "project.toml"
     toml.write_text(toml.read_text(encoding="utf-8").replace('path = "../../../repos/billing"',
-                    f'path = "{repo.as_posix()}"\ntest_command = "python -c print(42)"'), encoding="utf-8")
+                    f'path = "{repo.as_posix()}"\ntest_command = "git --version"'), encoding="utf-8")
     write(world["billing"] / "tasks" / "BIL-009-retries.md",
           "---\nid: BIL-009\nstatus: in_progress\nrepo: billing\nbranch: feature/retries\n---\n\n# Retries\n")
     project = case.find_project("billing")

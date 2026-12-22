@@ -33,6 +33,8 @@ python scripts/case.py demo
 With a made-up project in a temporary folder, it shows the hook stopping a command, tests that miss a mistake, and a
 review that expires when the code changes. It shows the checks, not the agents at work.
 
+![Recording of case.py demo: the hook blocks a force push and a read of another project, sabotage finds two faults the tests miss, and a review seal expires when the code changes](docs/demo.gif)
+
 ## How a task goes from start to finish
 
 ```mermaid

@@ -35,6 +35,8 @@ python scripts/case.py demo
 Con un proyecto inventado en una carpeta temporal, enseña cómo el hook frena un comando, unos tests que no ven un
 fallo y una revisión que caduca cuando cambia el código. Enseña los controles, no a los agentes trabajando.
 
+![Grabación de case.py demo (en inglés): el hook bloquea un force push y la lectura de otro proyecto, sabotage encuentra dos fallos que los tests no ven y el sello de una revisión caduca al cambiar el código](docs/demo.gif)
+
 ## Cómo va una tarea de principio a fin
 
 ```mermaid

@@ -994,6 +994,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
         command.add_argument("--repo", help="default: the task's repo")
         command.add_argument("--base", help="base branch (default: origin/HEAD, main, master or develop)")
+    dm = sub.add_parser("demo", help="see the checks work on a made-up project, in a temporary folder (no model)")
+    dm.add_argument("--pause", type=float, default=0, metavar="SECONDS", help="wait after each answer, to read or record it")
+    dm.add_argument("--keep", action="store_true", help="do not delete the temporary folder")
     ac = sub.add_parser("accept", help="for the user: move a task from review to done")
     ac.add_argument("--task", required=True)
     ac.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
@@ -1025,6 +1028,9 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     try:
+        if a.cmd == "demo":
+            import demo
+            return demo.run_demo(max(0, a.pause), a.keep)
         if a.cmd == "setup":
             for line in setup():
                 print(line)

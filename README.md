@@ -18,6 +18,19 @@ work in plain Markdown files you can read, search and edit.
 It runs on Claude Code. A Codex layer is generated from the same sources, and Gemini can optionally review the work
 of Claude (see [Two model families](#two-model-families-optional)).
 
+## See it work
+
+You need Python 3.11 or later and git; no model, no cost and nothing to configure:
+
+```text
+git clone https://github.com/PhantomK02/case.git CASE
+cd CASE
+python scripts/case.py demo
+```
+
+With a made-up project in a temporary folder, it shows the hook stopping a command, tests that miss a mistake, and a
+review that expires when the code changes. It shows the checks, not the agents at work.
+
 ## How a task goes from start to finish
 
 ```mermaid
@@ -175,6 +188,7 @@ case.py verify --project P [--task T] run the repos' test commands, no model inv
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
 case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
 case.py accept --task T               for you: move a task from review to done
+case.py demo [--pause SECONDS]        see the checks work on a made-up project (no model, nothing to configure)
 case.py setup                         install or update the plugin
 case.py trust --project P --yes       mark a workspace as trusted in Claude Code
 case.py hub | shared [--id ID]        the hub folder; the shared folders

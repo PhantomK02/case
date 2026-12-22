@@ -20,6 +20,19 @@ dejan su trabajo en ficheros Markdown que puedes leer, buscar y editar.
 Funciona con Claude Code. La capa de Codex se genera desde las mismas fuentes y, si quieres, Gemini puede revisar el
 trabajo de Claude (ver [Dos familias de modelos](#dos-familias-de-modelos-opcional)).
 
+## Míralo funcionar
+
+Necesitas Python 3.11 o superior y git; sin modelo, sin coste y sin configurar nada:
+
+```text
+git clone https://github.com/PhantomK02/case.git CASE
+cd CASE
+python scripts/case.py demo
+```
+
+Con un proyecto inventado en una carpeta temporal, enseña cómo el hook frena un comando, unos tests que no ven un
+fallo y una revisión que caduca cuando cambia el código. Enseña los controles, no a los agentes trabajando.
+
 ## Cómo va una tarea de principio a fin
 
 ```mermaid

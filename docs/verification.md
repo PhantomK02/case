@@ -10,6 +10,8 @@ developer writes ──► sabotage: do the tests notice faults?
                  ──► accept: you, in your terminal                     [gates] done
 ```
 
+`python scripts/case.py demo` shows sabotage, the seal and the commit gate on a made-up project.
+
 ## The review seal
 
 A review is about the code as it was at that moment. The seal records that moment, so that a later change cannot pass

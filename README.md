@@ -2,73 +2,139 @@
 
 *[Leer en español](README.es.md)*
 
-CASE is a team of coding and documentation agents for AI coding tools, with a plain-markdown knowledge base per
-project. It is built for people who work on several projects or clients at once and need them kept apart: each
-project lives in its own folder, a hook stops a session from reading or writing any other project, and project data
-never leaves your machine.
+**A team of coding agents for Claude Code that keeps your projects apart.**
 
-It runs on Claude Code today. A Codex layer is generated from the same sources. Optionally, CASE hands the checks to
-a second model family: with the Antigravity CLI (`agy`) installed and a `[gemini]` table in `config.toml`, the
-refutation of research reports and the review of code changes run on Gemini, read-only and under the same safety
-hook, so that the reviewer does not share the author's blind spots. Gemini also covers what Claude cannot do: a
-second web search with Google, transcribing audio and video, and illustrations for presentations. And when Claude
-Code is not available, `case.py agy` opens a project in Antigravity with the same rules, skills and safety hook.
+If you work on several projects or clients with an AI coding agent, two things go wrong: a session reads or changes
+files of the wrong project, and what was decided last week is lost with the conversation. CASE gives each project
+its own folder, a hook that checks each file and shell call against that folder, and nine agents that leave their
+work in plain Markdown files you can read, search and edit.
+
+- **One session, one project.** File tools cannot open another project; shell commands that reach for one are blocked.
+- **A written trail.** Tasks, research, reviews and a daily journal live in a local folder, not in a chat.
+- **Agents with limits.** The one that writes code does not commit it, and the one that reviews it does not fix it.
+- **You accept the work.** The agents take a task up to `review`; the rules leave `done` to you.
+
+It runs on Claude Code. A Codex layer is generated from the same sources, and Gemini can optionally review the work
+of Claude (see [Two model families](#two-model-families-optional)).
+
+## How a task goes from start to finish
+
+```mermaid
+flowchart LR
+    U([You]) -->|a request| PM[pm<br>writes the task]
+    PM -->|you review the spec| DEV[developer<br>code and tests]
+    DEV --> CR[code-reviewer<br>clean context]
+    CR -->|blockers| DEV
+    CR -->|approved| R{{review}}
+    R --> GIT[git-manager<br>commit and PR]
+    R -->|you accept it| D([done])
+    PM -.->|a question to settle| RES[researcher]
+    RES -.->|its claims| REF[refuter]
+```
+
+With a made-up project, `shop`:
+
+1. `/case:pm create a task to retry failed downloads` writes `tasks/SHOP-012-retry-downloads.md` with goal, scope,
+   acceptance criteria and how to verify it, and waits for you to read it.
+2. `/case:developer implement SHOP-012` writes the code and tests in the repo and runs the verification.
+3. `code-reviewer` checks the diff against the task without having seen how it was written. Blockers go back to
+   `developer` once.
+4. `pm` records the evidence in the task and moves it to `review`.
+5. `/case:git-manager commit SHOP-012 and open the PR` checks identity, secrets and the project's rules first.
+6. You accept it, and only then is it `done`.
+
+## The agents
+
+| Agent | What it does | What it does not do |
+|---|---|---|
+| `pm` | Loads context, writes tasks, delegates, keeps the journal | Write code, run git commands that change anything |
+| `developer` | Implements a ready task and runs its verification | Touch git, widen the scope |
+| `git-manager` | Branches, commits, push and pull requests | Write code, change git config |
+| `code-reviewer` | Reviews a task's diff and gives a verdict | Fix what it finds |
+| `researcher` | Reports with a source for each claim | Change code, create tasks |
+| `refuter` | Tries to break claims and proposals with evidence | Suggest alternatives, go past two rounds |
+| `red-team` | Looks for attack paths in code, IaC, prompts and tools | Run exploits, touch live systems |
+| `optimizer` | Latency and cost proposals from a measured baseline | Edit code, run paid benchmarks without consent |
+| `html-designer` | Presentations and reports in HTML; also Word and PDF | Decide the content, invent figures |
+
+What each one receives and leaves behind, with an example: **[docs/agents.md](docs/agents.md)**.
+
+These limits are instructions to the model, not locks. What the code enforces is the next section.
+
+## The safety hook
+
+Claude Code runs `hooks/case_guard.py` before each file or shell call of a project session. It blocks:
+
+- reading or writing other projects, other vaults and the hub;
+- writing outside the project, its repos and the few folders declared as writable;
+- changing the project's settings (`project.toml`, `CLAUDE.md`, `.claude/`…);
+- `git push --force`, `rm -rf /`, `curl … | bash`, printing `.env` with `cat`, and system commands such as `shutdown`;
+- whatever you add as a `deny` rule in the project's `project.toml`.
+
+```text
+$ git push --force
+Blocked by the CASE safety hook: force push
+```
+
+It reads the command instead of searching its text, so a commit message that mentions `git push --force`, or a
+division inside a script, is not blocked. The tests hold a [list of commands](tests/guard_corpus.py) that must pass
+and another that must not.
+
+> [!IMPORTANT]
+> **It is a guard rail, not a sandbox.** It stops mistakes, not an attacker: a script can do what its command line
+> does not show. And a session opened in the CASE folder itself, to develop CASE, is not limited at all. Read the
+> [known limits](docs/safety-hook.md#known-limits) before you rely on it.
 
 ## How it is laid out
 
 ```text
-CASE/                       the engine (this repo): skills, templates, scripts, hook. No project data.
-case-vault-personal/        a vault: your projects, local only
-  projects/shop/            one project = one workspace
+CASE/                       the engine (this repo): agents, templates, scripts, hook. No project data.
+case-vault-personal/        a vault: your projects, on your disk
+  projects/shop/            one project = one workspace: you open the session here
     project.toml            its repos, task prefix, rules and test commands
-    project.md  tasks/  research/  journal/  notes/  artifacts/
+    project.md              state, decisions, and links to everything below
+    tasks/  research/  journal/  notes/  artifacts/
 case-vault-work/            another vault, kept apart (a client, an employer)
-case-hub/                   briefings and the close of the day across projects
+case-hub/                   the only place that reads every project; writes only in its own folder
 ```
 
-- **Engine.** `plugin/skills/` holds the agents, packaged as the `case` plugin for Claude Code. `templates/` holds
-  the file templates, `hooks/case_guard.py` the isolation hook and `scripts/case.py` the command line.
-- **Vaults.** Folders you choose in `config.toml`. They are never pushed anywhere: back them up locally.
-- **Workspaces.** `case.py sync` writes each project's `.claude/settings.json` and `CLAUDE.md`: environment, the
-  project's repos as extra directories, the plugin and the hook. You open a session in the project folder.
+- **Engine.** Read-only from a project session.
+- **Vaults.** Folders you choose in `config.toml`. CASE never uploads them: back them up yourself. What a session
+  reads does go to the provider of the model you use, as with any session.
+- **Workspaces.** `case.py sync` writes each project's `CLAUDE.md` and `.claude/settings.json`, which turn on the
+  agents and the hook, and make its repos reachable.
+- **Hub.** For questions that span projects.
 
-## Agents
+Formats and closed lists of values: [docs/conventions.md](docs/conventions.md).
 
-| Agent | What for |
-|---|---|
-| `pm` | Coordinates; loads context; manages tasks, the project and the journal. Never writes code. |
-| `developer` | Implements a task in its repo and runs its verification. Never touches git. |
-| `git-manager` | Status, diffs, branches, commits, push and pull requests (GitHub or Bitbucket). |
-| `code-reviewer` | Reviews a task's diff with a clean context. Only reports. |
-| `researcher` | Reports with sources: web research or the analysis of a repo. |
-| `refuter` | Tries to break hypotheses and proposals with evidence. Two rounds at most. |
-| `red-team` | Read-only offensive security audit (code, IaC, IAM, prompts, RAG). Specifies mocked PoC tests. |
-| `optimizer` | Latency and cloud/LLM cost audit with measured baselines and explicit ROI math. |
-| `html-designer` | Deliverables: mainly HTML presentations and visual reports, plus Word/PDF and Mermaid diagrams when needed. |
+### Two model families (optional)
+
+Whoever checks a piece of work should not share the blind spots of its author. With the Antigravity CLI (`agy`) and
+a `[gemini]` table in `config.toml`, CASE asks Gemini for the code reviews, the refutations and the security audits,
+always read-only and without a shell. It also adds a second web search and makes illustrations. Without Gemini,
+everything runs on the session's own model. `case.py agy` opens a project in Antigravity, with the same rules and
+hook, when Claude Code is not available.
 
 ## Install
 
-Requirements: Python 3.11 or later, git, and Claude Code.
+You need Python 3.11 or later, git and Claude Code. Developed and tested on Windows; other systems have not been tested yet.
 
 ```text
 git clone https://github.com/PhantomK02/case.git CASE
 cd CASE
-cp config.example.toml config.toml      # then set your vaults, hub and shared folders
+cp config.example.toml config.toml      # then set your vaults; delete the ones you will not use
 python scripts/case.py setup            # installs the case plugin, disabled except in CASE workspaces
 python scripts/case.py project new shop --vault personal --name "Shop" --prefix SHOP
 python scripts/case.py sync
 python scripts/case.py trust --project shop --yes
+python scripts/case.py check            # "0 problem(s)" once every vault has a project
 ```
 
-Add the project's repos to its `project.toml`, run `case.py sync` again, and open Claude Code in the folder that
-`case.py workspace --project shop` prints:
+Add the project's repos to its `project.toml` and run `case.py sync` again. Then open Claude Code in the folder that
+`python scripts/case.py workspace --project shop` prints, and start with:
 
 ```text
 /case:pm load the context
-/case:pm create a task to <goal>
-/case:developer implement SHOP-001
-/case:git-manager commit SHOP-001 and open the PR
-/case:pm close the day
 ```
 
 Optional: `pip install python-docx PyMuPDF` for Word and PDF, and Chrome for HTML screenshots. Bitbucket pull
@@ -101,7 +167,7 @@ case.py agy --project P [-- AGY ARGS]        open a project in Antigravity, the 
 3. Bump the version in `plugin/.claude-plugin/plugin.json`, then run `python scripts/sync_codex.py` and
    `python scripts/case.py setup`.
 
-Tests: `pip install -e .[dev]` and `pytest`.
+Tests: `pip install -e .[dev]` and `pytest`. They call no model.
 
 ## License
 

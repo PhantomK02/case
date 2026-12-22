@@ -1,0 +1,101 @@
+# The safety hook
+
+`hooks/case_guard.py` is a Claude Code `PreToolUse` hook. `case.py sync` installs it in every project folder and in
+the hub. Claude Code calls it before a tool runs; if the hook refuses, the call does not happen and the agent reads
+the reason.
+
+It acts on `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Glob`, `Grep`, `Bash` and `PowerShell`. In
+Antigravity, `hooks/agy_guard.py` translates every call and applies the same checks.
+
+## What a project session can reach
+
+| Place | Read | Write |
+|---|---|---|
+| The project folder and its repos | yes | yes, except the project's settings |
+| The system's temporary folder | yes | yes |
+| Shared folders declared in `config.toml` | yes | only with `access = "write"` |
+| The session's own Claude memory | yes | yes, with any tool |
+| The session's own transcript and saved tool results | yes | no |
+| The CASE engine | yes | no |
+| Other projects, their repos, other vaults, the hub, other projects' memory | no | no |
+| Anywhere else | not with the file tools; see the limits for the shell | no |
+
+The project's settings are `project.toml`, `CLAUDE.md`, `GEMINI.md`, `.claude/` and `.agents/`. An agent that could
+change them could remove the hook, so it has to show you the change instead. Files with those names inside a repo are
+ordinary files.
+
+A `cd` to a folder the session may read, such as the engine, does not stop it: the same table still applies. If the
+session ends up anywhere else, the only command allowed is the `cd` back that the message gives.
+
+## What it always blocks
+
+| What | Blocked | Not blocked |
+|---|---|---|
+| Force push | `git push --force`, `-f`, `--force-with-lease`, `git push origin +main` | `git commit -m "explain git push --force"` |
+| Deleting a drive or the home folder | `rm -rf /`, `rm -rf ~`, `rm -rf C:/` | `rm -rf build` |
+| Running a download | `curl … \| bash`, `curl … \| python`, `bash <(curl …)`, `iwr … \| iex` | `curl … \| python -m json.tool`, `curl … \| python parse.py` |
+| Printing secrets | `cat .env`, `cat ~/.ssh/id_rsa` | `cat .env.example` |
+| System commands | `shutdown`, `reboot`, `mkfs`, `diskpart` | `grep shutdown src` |
+| Reaching another project | `cat ../billing/project.md`, `ls ..` from the project folder | `cd tasks && ls ..` |
+
+Example messages:
+
+```text
+Blocked by the CASE safety hook: force push
+Blocked by the CASE safety hook: the command reaches outside project 'shop' (../billing/project.md); stay inside it
+Blocked by the CASE safety hook: this command may write outside project 'shop': /srv/data/x.txt
+```
+
+### Your own rules
+
+Each `deny` in `project.toml` is a regular expression that no shell command may match:
+
+```toml
+[[rules]]
+text = "No push except for production deploys"
+level = "block"
+deny = ['\bgit\b[^|;&]*\bpush\b']
+```
+
+The rule does not see text that the command only carries, such as a commit message or a search pattern.
+
+## How it reads a command
+
+`hooks/shell_reader.py` splits a Bash or PowerShell command into simple commands and tells apart words, commit
+messages, search patterns, heredocs, inline code and nested commands. It follows `cd`, simple variables and `$(…)`.
+A command it cannot read, for example one with an unclosed quote, gets a stricter search over its whole text, which
+may block something harmless. If the hook itself fails, the call is blocked.
+
+[`tests/guard_corpus.py`](../tests/guard_corpus.py) lists what must pass and what must not. If the hook blocks
+something legitimate, add the command there, together with the dangerous command that looks most like it.
+
+## Known limits
+
+**It is a guard rail, not a sandbox.** It judges the text of a call, not what the call ends up doing. For real
+isolation use a container, a virtual machine or a separate user account.
+
+- **Programs do what they want.** `python script.py`, `make` or a test suite can read and write anything your user
+  can. Inline code (`python -c`, a heredoc) is only searched for paths to other projects and the settings.
+- **Paths built on the fly** (joined, encoded, read from a file) are not seen.
+- **Reading outside from the shell.** `cat /somewhere/file` is allowed unless it belongs to another project. The file
+  tools do block it.
+- **Secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The `Read` tool, `grep` and
+  programs can still open an `.env` of the project.
+- **A download saved first and run later** (`curl -o x.sh …`, then `bash x.sh`) is not detected.
+- **Other destructive git commands** (`reset --hard`, `clean`, deleting branches) are only forbidden by instructions.
+  Add a `deny` rule to enforce it.
+- **Tools it is not called for:** in Claude Code, web tools, MCP servers and background monitors.
+- **Sessions in the engine folder.** Opened there without `CASE_PROJECT`, to develop CASE, a session is not limited:
+  neither the project boundaries nor the list of blocked commands apply. Use project folders for everyday work.
+- **Sessions outside a CASE folder** do not have the hook.
+
+## Code or instructions?
+
+| Enforced by code | Only an instruction to the agent |
+|---|---|
+| The table of places above | Each agent's role: who writes code, who commits, who only reports |
+| Force push, deleting a drive, running downloads… | `done` is decided by you |
+| The project's `deny` rules | Rules with `level = "warn"` or without `deny` |
+| Gemini reviewers: no writing and no shell | `red-team` and reviewers on the session's own model being read-only |
+| Format of tasks and projects, when `case.py check` runs | Two rounds of refutation at most |
+| | Asking before spending on paid model calls |

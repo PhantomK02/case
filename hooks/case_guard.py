@@ -4,7 +4,8 @@ The project comes from CASE_PROJECT (set by the workspace settings and by TARS).
   - read and write: the project folder, its repos, the system temp folder and the session's Claude memory;
   - read only: the CASE engine.
 Everything else is blocked, as are shell commands that name other projects, dangerous commands and the
-project's own `deny` rules. Exit code 2 blocks the call; the reason goes to stderr, where the agent reads it.
+project's own `deny` rules. shell_reader.py tells the words of a command from the text it carries (a commit message,
+a search pattern, a heredoc); a command it cannot read gets the strict search over its whole text. Exit code 2 blocks the call; the reason goes to stderr, where the agent reads it.
 With CASE_READONLY=1 (external reviewers run by `case.py gemini`) nothing may be written and no shell runs.
 
 It is a guard rail, not a sandbox: a shell command can still reach paths it does not spell out.
@@ -20,7 +21,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import shell_reader as sh  # noqa: E402
 from case_core import (  # noqa: E402
     AGENTS, ENGINE, LIVE_STATUS_DIR_NAME, CaseError, claude_memory_dir, find_project, hub_dir, is_within,
     load_shared, load_vaults, scan, write_live_status,
@@ -30,12 +33,16 @@ READ_TOOLS = {"Read", "Glob", "Grep", "NotebookRead"}
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
 
+DOWNLOADED = "running a script downloaded from the internet (to read a download as data, use `python -c` or a script file)"
+SYSTEM = "system-level command"
+PIPED_DOWNLOAD = r"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|]*\|\s*(sh|bash|zsh|iex|invoke-expression|python)\b"
 ALWAYS = [
     (r"\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$home|[a-z]:/?)(\s|$)", "deleting a whole drive or home folder"),
-    (r"\bgit\b[^|;&]*?\bpush\b[^|;&]*\s(--force\b|-f\b|--force-with-lease\b)", "force push"),
-    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sh|bash|zsh|iex|invoke-expression|python)\b", "running a script downloaded from the internet"),
-    (r"\b(mkfs|format\s+[a-z]:|diskpart|shutdown|reboot)\b", "system-level command"),
-    (r"(^|[\s;|&])(cat|type|get-content|gc)\s+[^\n]*(\.env\b|id_rsa|\.ssh/|credentials)", "reading secrets"),
+    (r"\bgit\b[^|;&]*?\bpush\b[^|;&]*\s(--force\b|-[a-z]*f[a-z]*\b|--force-with-lease\b|\+\S)", "force push"),
+    (PIPED_DOWNLOAD, DOWNLOADED),
+    (r"\b(iex|invoke-expression)\b[^\n]*(\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)\b|downloadstring)", DOWNLOADED),
+    (r"\b(mkfs|format\s+[a-z]:|diskpart|shutdown|reboot)\b", SYSTEM),
+    (r"(^|[\s;|&])(cat|type|get-content|gc)\s+[^\n]*(\.env\b(?!\.(example|sample|template|dist)\b)|id_rsa|\.ssh/|credentials)", "reading secrets"),
 ]
 WRITE_VERBS = re.compile(
     r"(^|[\s;|&(])(rm|del|erase|rmdir|rd|mv|move|ren|rename|cp|copy|remove-item|move-item|rename-item|set-content"
@@ -49,6 +56,22 @@ ABS_PATH = re.compile(r"(?<![\w.])(?:[a-zA-Z]:/|~/|/[\w.-]+/)[^\s\"'|;&<>()]*")
 HARMLESS = {"/dev/null", "/dev/stdout", "/dev/stderr"}
 # Words of a shell command, split on blanks and shell operators; quoted words are kept whole.
 PATH_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s|;&<>()=]+")
+WRITE_WORDS = {"rm", "del", "erase", "rmdir", "rd", "mv", "move", "ren", "rename", "cp", "copy", "remove-item",
+               "move-item", "rename-item", "set-content", "add-content", "out-file", "clear-content", "new-item",
+               "copy-item", "robocopy", "xcopy", "truncate", "tee", "touch", "mkdir", "md"}
+COPY_WORDS = {"cp", "copy", "copy-item"}  # they only read their sources
+CONTENT_WORDS = {"tee", "out-file", "set-content", "add-content"}  # through a pipe they get text, not file names
+GIT_FILE_VERBS = {"checkout", "restore", "reset", "mv", "rm"}
+GIT_WRITES = GIT_FILE_VERBS | {"add", "commit", "switch", "merge", "rebase", "pull", "clean", "apply", "cherry-pick",
+                               "revert", "am"}
+SETTINGS_NAMES = {".claude", ".agents", "claude.md", "gemini.md", "project.toml"}
+# Inline code (python -c, a heredoc): the words that may be paths, calls that list a folder, and calls that write.
+CODE_WORD = re.compile(r"[^\s\"'`;|&<>()=,\[\]{}]+")
+CODE_ROOT = re.compile(r"(walk|listdir|scandir|glob|iterdir|readdir(sync)?|chdir|path|rmtree)\s*\(\s*r?[\"'](/|\\\\)[\"']", re.I)
+CODE_WRITE = re.compile(r"[\"'][rwax]?[bt]?[wax+][bt+]*[\"']|write|unlink|remove|rename|replace\(|rmtree|shutil|os\.system"
+                        r"|subprocess", re.I)
+CODE_RUNS_INPUT = re.compile(r"\b(exec|eval|compile|system|popen|subprocess|spawn\w*|execsync)\b", re.I)
+CODE_SYSTEM = re.compile(r"[\"']\s*(sudo\s+)?(mkfs|diskpart|shutdown|reboot)\b", re.I)
 
 
 PROTECTED_REASON = ("project.toml, CLAUDE.md, GEMINI.md, .claude/ and .agents/ are the project's settings and only "
@@ -81,6 +104,31 @@ def resolve(raw: str, cwd: Path) -> Path:
         s = f"{m.group(1)}:/{m.group(2)}"
     p = Path(os.path.expanduser(s))
     return (p if p.is_absolute() else cwd / p).resolve()
+
+
+def expand(text: str, variables: dict[str, str]) -> str:
+    """$NAME, ${NAME}, $env:NAME and %NAME% with the values known here; the unknown ones stay as they are."""
+    def value(m: re.Match) -> str:
+        name = next(g for g in m.groups() if g)
+        found = variables.get(name, os.environ.get(name))
+        if found is None and name == "CASE_HOME":
+            found = str(ENGINE)
+        if found is None and name == "HOME":
+            found = os.path.expanduser("~")
+        return m.group() if found is None else found
+    return re.sub(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%", value, text, flags=re.I)
+
+
+def session_output(req: dict) -> list[Path]:
+    """This session's own transcript and the long tool results Claude Code saves next to it. Only this session's:
+    the folder also holds the project's other sessions."""
+    session, transcript = str(req.get("session_id") or ""), str(req.get("transcript_path") or "")
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,}", session) or not transcript:
+        return []
+    path = Path(transcript).resolve()
+    if path.stem != session or not is_within(path, Path.home().resolve() / ".claude" / "projects"):
+        return []
+    return [path, path.with_suffix("")]
 
 
 def glob_base(pattern: str) -> str | None:
@@ -123,8 +171,7 @@ def main() -> None:
     if "--hub" in sys.argv:
         # The hub reads every project and writes only in its own folder.
         project, slug = None, "the hub"
-        if not is_within(cwd, hub):
-            block("hub sessions must start in the hub folder (python scripts/case.py hub).")
+        home_dir, wrong_folder = hub, "hub sessions must start in the hub folder (python scripts/case.py hub)."
         write_roots = [hub, temp, claude_memory_dir(hub), *shared_write]
         read_roots = [*write_roots, ENGINE, *[v.path for v in vaults], *shared_read]
         foreign = []
@@ -142,8 +189,8 @@ def main() -> None:
         except CaseError as exc:
             block(str(exc))
         repos = [r.path for r in project.repos]
-        if not any(is_within(cwd, root) for root in [project.dir, *repos]):
-            block(f"this session's folder is not part of project '{slug}'. Start it from the project's workspace.")
+        home_dir = project.dir
+        wrong_folder = f"this session's folder is not part of project '{slug}'. Start it from the project's workspace."
         write_roots = [project.dir, *repos, temp, claude_memory_dir(project.dir), *shared_write]
         read_roots = [*write_roots, ENGINE, *shared_read]
         # Other projects, their repos, other vaults and the hub are always off limits, even inside an allowed
@@ -163,6 +210,20 @@ def main() -> None:
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
                      project.dir / "GEMINI.md", project.dir / "project.toml"]
+    read_roots += session_output(req)
+    # A shell `cd` moves the session's folder, also to folders it may only read (the engine, a shared folder): it
+    # goes on working there, because every path is checked against the same roots. Anywhere else it must come back.
+    # The hub reads the vaults, but does not work from inside them.
+    lost = (not any(is_within(cwd, root) for root in read_roots)
+            or (project is None and any(is_within(cwd, v.path) for v in vaults) and not is_within(cwd, hub))
+            or any(is_within(cwd, other) or is_within(other, cwd) for other in foreign))
+    if lost:
+        back = re.fullmatch(r"\s*(?:cd|Set-Location)\s+(\"[^\"$`]+\"|'[^']+'|[^\s\"'$`;|&<>()]+)\s*", str(data.get("command", "")))
+        if os.environ.get("CASE_READONLY", "").strip() == "1":
+            block(wrong_folder)
+        if not (tool in SHELL_TOOLS and back and is_within(resolve(back.group(1).strip("\"'"), cwd), home_dir)):
+            block(f'{wrong_folder} If a `cd` left it here, come back with only: cd "{home_dir.as_posix()}"')
+        sys.exit(0)
     where = f"project '{slug}'" if project else slug
     readonly = os.environ.get("CASE_READONLY", "").strip() == "1"
 
@@ -182,23 +243,11 @@ def main() -> None:
     def names(cmd: str, path: Path) -> bool:
         return re.search(re.escape(norm(path).rstrip("/")) + r"(?=$|[/\s\"';|&)])", cmd) is not None
 
-    if tool in READ_TOOLS:
-        check_path(data.get("file_path") or data.get("notebook_path") or data.get("path"), read_roots, "reading")
-        if tool == "Glob":
-            check_path(glob_base(data.get("pattern", "")), read_roots, "reading")
-    elif tool in WRITE_TOOLS:
-        if readonly:
-            block(READONLY_REASON)
-        raw = data.get("file_path") or data.get("notebook_path")
-        check_path(raw, write_roots, "writing")
-        if raw and is_protected(resolve(raw, cwd)):
-            block(PROTECTED_REASON)
-    elif tool in SHELL_TOOLS:
-        cmd = norm(data.get("command", ""))
-        if readonly:  # no allowlist makes a shell read-only: read-only sessions get no shell at all
-            block(READONLY_REASON)
+    def strict_shell(command: str) -> None:
+        """The whole text is suspect: used when the command could not be read."""
+        cmd = norm(command)
         if WRITE_VERBS.search(cmd) or re.search(r"\bgit\b[^|;&]*\b(checkout|restore|reset|mv|rm)\b", cmd):
-            for token in PATH_WORD.findall(data.get("command", "")):
+            for token in PATH_WORD.findall(command):
                 token = token.strip("\"'")
                 if token and is_protected(resolve(token, cwd)):
                     block(PROTECTED_REASON)
@@ -216,7 +265,7 @@ def main() -> None:
                 block(f"the command names another project or vault ({other.name}); stay inside {where}")
         # Relative and absolute path-like words: none may point into another project, nor to a folder that
         # contains one (`..`, the vault root, a drive), since the command could then reach it.
-        for token in PATH_WORD.findall(data.get("command", "")):
+        for token in PATH_WORD.findall(command):
             token = token.strip("\"'")
             if not token or token in HARMLESS or not re.search(r"[/\\~]|^\.\.?$", token):
                 continue
@@ -227,7 +276,7 @@ def main() -> None:
             # Any path-like word of a writing command must be writable, except read-only paths that are not the
             # target of a redirection (a script run from the engine, for example). A copy or move into a
             # read-only folder is a known gap: the engine is a git repo, so it can be undone.
-            raw_cmd = data.get("command", "")
+            raw_cmd = command
             targets = {m.group(2) for m in re.finditer(r">{1,2}(?!&)\s*([\"']?)([^\s\"';|&<>]+)", raw_cmd)}
             for token in PATH_WORD.findall(raw_cmd):
                 token = token.strip("\"'")
@@ -241,6 +290,267 @@ def main() -> None:
                     continue
                 if token in targets or not any(is_within(path, root) for root in read_roots):
                     block(f"this command may write outside {where}: {token}")
+
+    def reaches_foreign(path: Path, listing: bool) -> bool:
+        return any(is_within(path, other) or (listing and is_within(other, path)) for other in foreign)
+
+    def globbed(token: str) -> str:
+        """`../pay*/x` reads the folder `..`: the fixed part before the first wildcard."""
+        fixed = re.split(r"[*?\[]", token, maxsplit=1)[0]
+        return token if fixed == token or not re.search(r"[/\\]", fixed) else re.sub(r"[^/\\]*$", "", fixed)
+
+    def in_memory(path: Path) -> bool:
+        return is_within(path, claude_memory_dir(home_dir))
+
+    def is_setting(path: Path) -> bool:
+        """The project's settings, by path or, inside the project, by name. Those of its repos are ordinary files."""
+        if in_memory(path):
+            return False
+        if is_protected(path):
+            return True
+        return is_within(path, home_dir) and any(
+            part.lower() in SETTINGS_NAMES for part in path.parts[len(home_dir.parts):])
+
+    def always(text: str, downloads: bool = True) -> None:
+        for pattern, reason in ALWAYS:
+            if (downloads or pattern != PIPED_DOWNLOAD) and re.search(pattern, norm(text), re.I):
+                block(reason)
+
+    def read_shell(command: str, commands: list, start: Path) -> None:
+        """Check a command that could be read. `start` is the folder it runs in."""
+        every = sh.flatten(commands)
+        runs_text = False  # some shell may run the text of the command: then no text is harmless
+        for c in every:
+            position, run = sh.runner(c)
+            if run in sh.SHELLS or (run and reads_stdin(c, position)):
+                runs_text = True
+        # What the project's own rules see: the whole command or, if it carries text, everything but that text.
+        kept = command
+        if not runs_text and any(p.kind == "text" for c in every for p in [*c.words, *c.heredocs]):
+            kept = "\n".join(" ".join([w.text for w in [*c.words, *c.outputs, *c.inputs] if w.kind != "text"]
+                                      + [d.body for d in c.heredocs if d.kind != "text"]) for c in every)
+
+        # 1. Dangerous commands: over the words, not over the text they carry.
+        visible, last = "", None
+        for c in every:
+            if c.marker:
+                continue
+            words = [w.text if not re.search(r"\s", w.text) else "_" for w in c.words if w.kind == "path"]
+            visible += (" | " if c.pipeline == last else "\n") + " ".join(words)
+            last = c.pipeline
+        always(visible, downloads=False)  # check_download tells running a download from reading it
+        if runs_text:
+            always(command)
+        for c in every:
+            check_download(c, every)
+            for code in [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]:
+                for pattern, reason in ALWAYS:
+                    if reason == SYSTEM:
+                        pattern = CODE_SYSTEM.pattern
+                    if re.search(pattern, norm(code), re.I):
+                        block(reason)
+        for rule in (project.rules if project else []):
+            for pattern in rule.deny:
+                if re.search(pattern, norm(kept), re.I) or re.search(pattern, norm(visible), re.I | re.M):
+                    block(f"project rule: {rule.text}")
+
+        # 2. Other projects: named anywhere in the text, or reached by any path-like word.
+        cmd = norm(command)
+        for other in foreign:
+            if names(cmd, other):
+                block(f"the command names another project or vault ({other.name}); stay inside {where}")
+        for token in PATH_WORD.findall(command):
+            token = token.strip("\"'")
+            if re.search(r"[/\\~]", token) and reaches_foreign(resolve(token, cwd), listing=False):
+                block(f"the command reaches outside {where} ({token}); stay inside it")
+
+        # 3. Word by word, following `cd` and simple variables.
+        variables: dict[str, str] = {}
+        folder, stack, seen = start, [], []
+        for c in every:
+            if c.marker == "(":
+                stack.append(folder)
+            elif c.marker == ")":
+                folder = stack.pop() if stack else folder
+            if c.marker:
+                continue
+            for w in c.words:
+                if m := re.match(r"^\$?(\w+)=(.*)$", w.text, re.S):
+                    variables[m.group(1)] = expand(m.group(2), variables)
+                else:
+                    break
+            seen.append((c, folder, dict(variables)))
+            h = sh.head(c)
+            if h < len(c.words) and c.words[h].text.lower() in ("cd", "chdir", "pushd", "set-location", "sl"):
+                target = next((w.text for w in c.words[h + 1:] if not w.text.startswith("-")), "~")
+                moved = resolve(expand(target, variables), folder)
+                if "$" not in expand(target, variables) and moved.is_dir():
+                    folder = moved
+
+        def paths(words: list, values: dict) -> list[str]:
+            """What each word may point to: the word, the value of an option and, in PowerShell, each list item."""
+            found = []
+            for w in words:
+                text = expand(w.text, values)
+                pieces = [text] + ([text.split("=", 1)[1]] if "=" in text else [])
+                pieces += re.findall(r"\$\{\w+:?[-=+]([^}]*)\}", text)  # ${NAME:-default}
+                found += pieces + (text.split(",") if tool == "PowerShell" and "," in text else [])
+            return [f for f in found if f and f not in HARMLESS]
+
+        for c, at, values in seen:
+            shells = [w.text for w in c.words if w.kind == "shell"] + [d.body for d in c.heredocs if d.kind == "shell"]
+            for inner in shells:
+                try:
+                    read_shell(expand(inner, values), sh.read(inner, powershell=tool == "PowerShell"), at)
+                except (sh.ShellError, RecursionError):
+                    strict_shell(inner)
+            for token in paths([w for w in [*c.words, *c.inputs, *c.outputs] if w.kind == "path"], values):
+                if re.search(r"[/\\~]|^\.\.?$", token) and reaches_foreign(resolve(globbed(token), at), listing=True):
+                    block(f"the command reaches outside {where} ({token}); stay inside it")
+            for code in [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]:
+                check_code(code, at)
+
+        check_writes(seen, paths)
+
+    def reads_stdin(c, position: int) -> bool:
+        """Whether this interpreter runs what it gets through the pipe: no script, module or inline code given."""
+        rest = [w.text for w in c.words[position + 1:]]
+        while rest:
+            arg = rest.pop(0)
+            if arg in ("-", "/dev/stdin"):
+                return True
+            if arg in ("-W", "-X"):
+                rest = rest[1:]
+            elif arg == "-m" or arg in sh.CODE_FLAGS or not arg.startswith("-"):
+                return False
+        return not c.heredocs
+
+    def check_download(c, every: list) -> None:
+        position, run = sh.runner(c)
+        if not run:
+            return
+        def fetches(cmds: list) -> bool:
+            return any(w.kind == "path" and sh.base(w.text) in sh.FETCHERS for x in cmds for w in x.words)
+        inside = sh.flatten([s for w in [*c.words, *c.inputs] for s in w.subs])
+        if fetches(inside):
+            block(DOWNLOADED)
+        before = [x for x in every[:every.index(c)] if x.pipeline == c.pipeline and x is not c]
+        code = " ".join(w.text for w in c.words if w.kind == "code")
+        if fetches(before) and (run in sh.SHELLS or reads_stdin(c, position) or CODE_RUNS_INPUT.search(code)):
+            block(DOWNLOADED)
+
+    def check_code(code: str, at: Path) -> None:
+        """Inline code: a path into another project, a listing of a folder above, or a write to the settings."""
+        if foreign and CODE_ROOT.search(code):
+            block(f"the code lists a folder outside {where}; stay inside it")
+        for token in CODE_WORD.findall(code):
+            token = token.replace("\\\\", "\\")
+            if not re.search(r"[/\\~]|^\.\.$", token):
+                continue
+            # `/`, `\n` or `/users` are more often a division, an escape or a route than a folder.
+            above = re.match(r"^(\.\.([/\\]|$)|~([/\\]|$)|[A-Za-z]:[/\\])", token) is not None
+            if reaches_foreign(resolve(globbed(token) if above else token, at), listing=above):
+                block(f"the command reaches outside {where} ({token}); stay inside it")
+        if CODE_WRITE.search(code):
+            for token in CODE_WORD.findall(code):
+                if is_protected(resolve(token.replace("\\\\", "\\"), at)):
+                    block(PROTECTED_REASON)
+
+    def write_kind(c) -> tuple[bool, bool, bool]:
+        """(writes files, only reads its sources, changes files of a git repo)"""
+        words = [w.text.lower() for w in c.words if w.kind == "path"]
+        verbs = WRITE_WORDS.intersection(words)
+        in_place = bool({"sed", "gsed", "perl"} & {sh.base(t) for t in words}) and any(
+            re.match(r"^-[a-z]*i|^--in-place", t) for t in words)
+        git = "git" in {sh.base(t) for t in words}
+        return bool(verbs) or in_place, bool(verbs) and verbs <= COPY_WORDS, git and bool(GIT_WRITES.intersection(words))
+
+    def check_writes(seen: list, paths) -> None:
+        def writable(path: Path) -> bool:
+            return any(is_within(path, root) for root in write_roots)
+
+        def outside(token: str) -> None:
+            block(f"this command may write outside {where}: {token}")
+
+        everything = set()  # pipelines to check whole; None: all of them
+        for c, at, values in seen:
+            for w in c.outputs:
+                for token in paths([w], values):
+                    path = resolve(token, at)
+                    if is_setting(path):
+                        block(PROTECTED_REASON)
+                    if "$" in token:  # its value is not known here
+                        everything.add(None)
+                    elif not writable(path):
+                        outside(token)
+            writes, copies, git = write_kind(c)
+            words = [w for w in c.words if w.kind == "path"]
+            if git:
+                args = [w.text for w in words]
+                repo = resolve(expand(args[args.index("-C") + 1], values), at) if "-C" in args[:-1] else at
+                if not writable(repo):
+                    outside(str(repo))
+                if GIT_FILE_VERBS.intersection(args):
+                    for token in paths(words, values):
+                        if is_setting(resolve(token, repo)):
+                            block(PROTECTED_REASON)
+            if not writes:
+                continue
+            words_lower = {w.text.lower() for w in words}
+            if "xargs" in words_lower or not WRITE_WORDS & words_lower <= CONTENT_WORDS:
+                everything.add(c.pipeline)
+            if any("$" in expand(w.text, values) or w.subs for w in words):
+                everything.add(None)
+            start = next((i for i, w in enumerate(words) if w.text.lower() in WRITE_WORDS), 0)
+            into = next((i for i, w in enumerate(words) if re.fullmatch(r"-t|--target-directory|-dest\w*", w.text.lower())), None)
+            target = words[into + 1] if into is not None and into + 1 < len(words) else None
+            targets = [w for w in words[start + 1:] if not w.text.startswith("-") and not re.fullmatch(r"/[A-Za-z]{1,4}(:\d+)?", w.text)]
+            for i, w in enumerate(targets):
+                source = copies and (w is not target if target else i < len(targets) - 1)
+                for token in paths([w], values):
+                    path = resolve(token, at)
+                    if is_setting(path) and not source:
+                        block(PROTECTED_REASON)
+                    path_like = re.search(r"[/\\~]|^\.\.?$", token) or not writable(at)
+                    if not path_like or writable(path):
+                        continue
+                    if not (source and any(is_within(path, root) for root in read_roots)):
+                        outside(token)
+        for c, at, values in seen:  # what feeds a writing command (`find … | xargs rm`, `rm $f`)
+            if None not in everything and (c.pipeline not in everything or write_kind(c)[0]):
+                continue
+            for token in paths([w for w in [*c.words, *c.inputs] if w.kind == "path"], values):
+                if token.startswith("-") or re.fullmatch(r"/[A-Za-z]{1,4}", token):
+                    continue
+                path = resolve(token, at)
+                if is_setting(path):
+                    block(PROTECTED_REASON)
+                if re.search(r"[/\\~]|^\.\.?$", token) and not any(is_within(path, r) for r in [*write_roots, *read_roots]):
+                    outside(token)
+
+    if tool in READ_TOOLS:
+        check_path(data.get("file_path") or data.get("notebook_path") or data.get("path"), read_roots, "reading")
+        if tool == "Glob":
+            check_path(glob_base(data.get("pattern", "")), read_roots, "reading")
+    elif tool in WRITE_TOOLS:
+        if readonly:
+            block(READONLY_REASON)
+        raw = data.get("file_path") or data.get("notebook_path")
+        check_path(raw, write_roots, "writing")
+        if raw and is_protected(resolve(raw, cwd)):
+            block(PROTECTED_REASON)
+    elif tool in SHELL_TOOLS:
+        cmd = norm(data.get("command", ""))
+        if readonly:  # no allowlist makes a shell read-only: read-only sessions get no shell at all
+            block(READONLY_REASON)
+        try:
+            commands = sh.read(data.get("command", ""), powershell=tool == "PowerShell")
+        except (sh.ShellError, RecursionError):
+            commands = None
+        if commands is None:
+            strict_shell(data.get("command", ""))
+        else:
+            read_shell(data.get("command", ""), commands, cwd)
     elif tool in ("Skill", "Agent") and project and not readonly:
         _record_delegation_live_status(project.slug, tool, data)
     sys.exit(0)
@@ -295,4 +605,8 @@ def _record_delegation_live_status(slug: str, tool: str, data: dict) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:  # Claude Code lets the call through when a hook crashes: fail closed instead
+        block(f"the hook failed while checking this call ({type(exc).__name__}: {exc}). Try a simpler command, and "
+              "tell the user: it is a bug in CASE")

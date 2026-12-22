@@ -1,5 +1,7 @@
 # CASE
 
+[![tests](https://github.com/PhantomK02/case/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/PhantomK02/case/actions/workflows/tests.yml)
+
 *[Read in English](README.md)*
 
 **Un equipo de agentes de programación para Claude Code que mantiene separados tus proyectos.**

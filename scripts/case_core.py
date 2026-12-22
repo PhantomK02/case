@@ -7,10 +7,13 @@ The slug is the folder name; it must be unique across all vaults.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent
@@ -267,3 +270,53 @@ def is_within(path: Path, root: Path) -> bool:
 def claude_memory_dir(project_dir: Path) -> Path:
     """Folder where Claude Code keeps the auto-memory of a session started in project_dir."""
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(project_dir)) / "memory"
+
+
+# --- live status (read-only signal for TARS HUD) -----------------------------------------------------
+
+LIVE_STATUS_DIR_NAME = "case-live"
+AGENTS = ("pm", "developer", "git-manager", "code-reviewer", "researcher", "refuter",
+          "red-team", "optimizer", "html-designer")
+
+
+def live_status_path(slug: str) -> Path:
+    """Ephemeral per-project live status JSON under the system temp folder (outside vaults and repos)."""
+    return Path(tempfile.gettempdir()).resolve() / LIVE_STATUS_DIR_NAME / f"{slug}.json"
+
+
+def write_live_status(slug: str, agent: str, phase: str, message: str, *, active: bool = True,
+                      task: str | None = None, model: str | None = None, started_at: str | None = None) -> str | None:
+    """Atomically write the project's live status for external viewers (e.g. TARS HUD). Never raises."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    start = started_at or now
+    payload = {
+        "schema_version": 1,
+        "project": slug,
+        "agent": agent,
+        "phase": phase,
+        "message": message,
+        "task": task,
+        "model": model,
+        "active": active,
+        "pid": os.getpid(),
+        "started_at": start,
+        "updated_at": now,
+    }
+    target = live_status_path(slug)
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return start
+
+
+def clear_live_status(slug: str, *, agent: str = "", message: str = "", task: str | None = None,
+                      model: str | None = None, started_at: str | None = None) -> None:
+    """Mark the project's live status as idle/inactive. Never raises."""
+    write_live_status(slug, agent, "idle", message, active=False, task=task, model=model, started_at=started_at)

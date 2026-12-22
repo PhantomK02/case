@@ -29,7 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
     ENGINE, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
-    find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
+    clear_live_status, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
+    write_live_status,
 )
 
 TEMPLATES = ENGINE / "templates"
@@ -572,12 +573,16 @@ def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> 
         if not r.test_command:
             lines.append(f"SKIP {r.name} ({branch}): no test_command in project.toml")
             continue
+        started_at = write_live_status(project.slug, "developer", "verify",
+                                       f"Ejecutando tests de {r.name}…", task=task_id)
         try:
             res = subprocess.run(r.test_command, shell=True, cwd=r.path, capture_output=True, text=True,
                                  encoding="utf-8", errors="replace", timeout=timeout)
             ok, tail = res.returncode == 0, (res.stdout + res.stderr).strip().splitlines()[-8:]
         except subprocess.TimeoutExpired:
             ok, tail = False, [f"timed out after {timeout} s"]
+        finally:
+            clear_live_status(project.slug, agent="developer", task=task_id, started_at=started_at)
         failed |= not ok
         lines.append(f"{'PASS' if ok else 'FAIL'} {r.name} ({branch}): {r.test_command}")
         if not ok:
@@ -809,8 +814,23 @@ def save_images(images: list[Path], out_dir: Path) -> list[Path]:
     return saved
 
 
+def _gemini_live_meta(role: str, task_id: str | None) -> tuple[str, str, str]:
+    """Return (agent, phase, Spanish live message) for a Gemini role. No local paths or secrets."""
+    t = f" {task_id}" if task_id else ""
+    table = {
+        "code_review": ("code-reviewer", "gemini_code_review", f"Revisando{t or ' cambios'} con Gemini…"),
+        "refuter": ("refuter", "gemini_refuter", f"Refutando{t or ' informe'} con Gemini…"),
+        "red_team": ("red-team", "gemini_red_team", f"Auditando seguridad{t} con Gemini…"),
+        "research": ("researcher", "gemini_research", "Buscando fuentes con Gemini…"),
+        "image": ("html-designer", "gemini_image", "Generando ilustraciones con Gemini…"),
+        "cheap": ("", "gemini_cheap", "Consultando a Gemini…"),
+    }
+    return table.get(role, ("", f"gemini_{role}", "Consultando a Gemini…"))
+
+
 def gemini(project: Project, role: str, brief: str, model: str | None = None, timeout: int = 900,
-           attach: list[Path] | None = None, out_dir: Path | None = None) -> tuple[int, str, str]:
+           attach: list[Path] | None = None, out_dir: Path | None = None,
+           task_id: str | None = None) -> tuple[int, str, str]:
     """Run one read-only agy turn in the project's workspace. Returns (exit code, answer, one-line report)."""
     import os
     import shutil
@@ -862,8 +882,14 @@ def gemini(project: Project, role: str, brief: str, model: str | None = None, ti
         if role == "image":
             env["CASE_GEMINI_IMAGES"] = "1"
         started = time.time()
-        res = subprocess.run(args, cwd=project.dir, env=env, capture_output=True, text=True, encoding="utf-8",
-                             errors="replace", timeout=timeout + 60)
+        live_agent, live_phase, live_msg = _gemini_live_meta(role, task_id)
+        live_started = write_live_status(project.slug, live_agent, live_phase, live_msg,
+                                         task=task_id, model=model)
+        try:
+            res = subprocess.run(args, cwd=project.dir, env=env, capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=timeout + 60)
+        finally:
+            clear_live_status(project.slug, agent=live_agent, task=task_id, model=model, started_at=live_started)
     except (OSError, CaseError, subprocess.TimeoutExpired) as exc:
         return GEMINI_UNAVAILABLE, "", f"gemini: {model} did not answer ({type(exc).__name__}: {exc})"
     finally:
@@ -984,7 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
             if (a.role == "image") != bool(a.out):
                 raise CaseError("--out is required with --role image, and only valid with it")
             out_dir = image_out_dir(project, a.out) if a.out else None
-            code, text, report = gemini(project, a.role, brief, a.model, a.timeout, attach, out_dir)
+            code, text, report = gemini(project, a.role, brief, a.model, a.timeout, attach, out_dir, task_id=a.task)
             if text:
                 print(text)
             print(report, file=sys.stderr)

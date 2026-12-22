@@ -9,6 +9,7 @@ dependencies = []
 [project.optional-dependencies]
 docs = ["python-docx", "PyMuPDF"]
 dev = ["pytest", "jsonschema", "pyyaml"]
+gif = ["pillow"]  # scripts/record_demo.py
 
 [tool.setuptools]
 packages = []  # not a Python package: scripts run from the repo

@@ -6,6 +6,7 @@ import sys
 
 import demo
 import pytest
+import record_demo
 from case_core import CaseError
 from conftest import ENGINE
 
@@ -31,3 +32,13 @@ def test_demo_works_without_a_config_and_leaves_nothing(tmp_path):
 def test_demo_does_not_hide_an_unexpected_answer(tmp_path):
     with pytest.raises(CaseError, match="did not go as expected"):
         demo.Demo(tmp_path / "d", 0).expect(2, (0, "allowed"))
+
+
+def test_the_recording_keeps_colours_and_scrolls():
+    screen = record_demo.Screen()
+    screen.feed("\033[1m$ x\033[0m\n\033[31mno\n  way\033[0m\nok\n")
+    command, no, way, ok = screen.visible()
+    assert command[0] == ("$", record_demo.STRONG, True) and ok[0] == ("o", record_demo.TEXT, False)
+    assert no[0][1] == way[-1][1] == record_demo.COLORS["31"]  # a colour lasts until it is reset
+    screen.feed("line\n" * record_demo.ROWS)
+    assert len(screen.visible()) == record_demo.ROWS and screen.visible()[0][0][0] == "l"

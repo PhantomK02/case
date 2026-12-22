@@ -213,6 +213,8 @@ case.py agy --project P [-- AGY ARGS]        open a project in Antigravity, the 
 
 Tests: `pip install -e .[dev]` and `pytest`. They call no model.
 
+The recording of the demo: `pip install -e .[gif]` and `python scripts/record_demo.py`, when the output of the demo changes.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

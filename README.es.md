@@ -207,6 +207,8 @@ La referencia está en el [README en inglés](README.md#command-line).
 
 Tests: `pip install -e .[dev]` y `pytest`. No llaman a ningún modelo.
 
+La grabación de la demo: `pip install -e .[gif]` y `python scripts/record_demo.py`, cuando cambie lo que imprime.
+
 ## Licencia
 
 MIT. Ver [LICENSE](LICENSE).

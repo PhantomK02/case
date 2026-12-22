@@ -10,7 +10,7 @@ import tempfile
 
 import pytest
 from conftest import ENGINE, write
-from guard_corpus import DANGEROUS, LEGIT
+from guard_corpus import DANGEROUS, LEGIT, SCRIPT, heredoc
 
 sys.path.insert(0, str(ENGINE / "hooks"))
 import case_guard  # noqa: E402
@@ -131,6 +131,18 @@ def test_project_rule_ignores_a_commit_message_but_not_a_command(guard):
     assert guard("Bash", "git commit -m 'feat: push notifications'") is None
     assert "project rule" in guard("Bash", "git commit -m 'feat: x' && git push")
     assert "project rule" in guard("Bash", "git commit -m \"$(git push)\"")
+
+
+@pytest.mark.parametrize("make", [
+    lambda body: SCRIPT.format(ext="py", run="python -X utf8", body=body), lambda body: "python - " + heredoc(body)])
+def test_script_that_only_quotes_a_command(world, guard, make):
+    """Real case: a script with a text about `git push --force`. It starts no program, so it cannot run it."""
+    command = make('T = """El hook bloquea "git push --force" y "rm -rf /"."""\nprint(T)')
+    # A project rule still looks at the whole script: it may be about code (an API call), not about a command.
+    assert "project rule" in guard("Bash", command)
+    toml = world["billing"] / "project.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").split("[[rules]]")[0], encoding="utf-8")
+    assert guard("Bash", command) is None
 
 
 # --- the reader ---------------------------------------------------------------------------------------

@@ -91,7 +91,9 @@ technical spec, how to verify it, `repo` and `branch`.
 - **Progress** gets a new `### YYYY-MM-DD` entry with what was done and the verification evidence (command
   and short result). Old entries are never edited.
 - Valid moves: `backlog → in_progress | superseded`; `in_progress → blocked | review | superseded`;
-  `blocked → in_progress`; `review → done | in_progress`. Only the user moves a task to `done`.
+  `blocked → in_progress`; `review → done | in_progress`. Only the user moves a task to `done`: when it is
+  in `review`, give them the command `python "<engine folder>/scripts/case.py" accept --project <slug> --task <ID>` for
+  their own terminal. Never run it yourself.
   `superseded` needs `superseded_by: <ID>`.
 - Update `updated` and the task's row in `project.md`.
 
@@ -116,8 +118,10 @@ blockers go back to `developer` once; if they remain after that, show them to th
 Review the change **from the other model family when you can**, so that the reviewer does not share the author's
 blind spots:
 `python "$CASE_HOME/scripts/case.py" gemini --role code_review --task <ID>` (add `--base <branch>` when the base is not
-the repo's default). Gemini has no shell: the command itself adds the task's diff, commits, uncommitted work and the
-result of `case.py verify` to its brief.
+the repo's default). Gemini has no shell: the command itself adds the task's diff, commits, uncommitted work, the
+code's fingerprint and the result of `case.py verify` to its brief. For Python changes, run
+`python "$CASE_HOME/scripts/case.py" sabotage --task <ID>` first and pass its output with `--brief`: the faults that the
+tests do not notice are evidence for the reviewer.
 
 - Exit 0: Gemini's answer is the review (verdict, test result, findings). Record it in the task with
   `Reviewer: Gemini (<model>)` from the last stderr line.
@@ -127,6 +131,11 @@ result of `case.py verify` to its brief.
 Load the `code-reviewer` skill (`$code-reviewer`, or read `codex/skills/code-reviewer/SKILL.md`) and follow it in
 this same turn for task <ID>. While reviewing, forget that this conversation saw the change being written: judge
 only the task, the diff and the test results.
+
+**Seal an approval.** With the verdict `approve`, record exactly what was reviewed:
+`python "$CASE_HOME/scripts/case.py" seal --task <ID> --approve --reviewed <fingerprint from the review> --reviewer "<who (model)>"`.
+If it answers that the code is not the one reviewed, the new change needs a review: never seal a fingerprint that no
+reviewer gave. Never write in `.case/` by hand.
 
 When the delegate hands back, record its result in the task (Current state and Progress). If a report comes
 back with **open refutations**, show them to the user with the decision they need; do not resolve them or

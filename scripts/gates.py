@@ -1,0 +1,321 @@
+"""Review seals and the user's acceptance: what CASE can check about a task without a model.
+
+A seal records that one exact state of a repo was reviewed: every file that differs from the base branch, with the
+hash of its content, plus who reviewed it and the result of the tests. If a file changes afterwards the seal no longer
+covers it. Seals live in the project folder, in .case/seals/<task>.json, and only case.py writes them.
+
+It catches mistakes, not an attacker: a program run by an agent could write a false record.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from _vault import parse_frontmatter, read_text, split_frontmatter
+from case_core import CaseError, Project, Repo, is_within
+
+RECORDS = ".case"
+DELETED = "deleted"
+
+
+# --- git ---------------------------------------------------------------------------------------------
+
+def git(repo: Path, *args: str, env: dict | None = None, stdin: str | None = None) -> str:
+    """The output of a git command; a CaseError if it fails."""
+    try:
+        res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
+                             errors="surrogateescape", timeout=60, input=stdin, env={**os.environ, **(env or {})})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CaseError(f"git {args[0]} failed in {repo}: {exc}") from None
+    if res.returncode != 0:
+        raise CaseError(f"git {args[0]} failed in {repo}: {(res.stderr or res.stdout).strip()[:300]}")
+    return res.stdout
+
+
+def try_git(repo: Path, *args: str) -> str:
+    try:
+        return git(repo, *args).strip()
+    except CaseError:
+        return ""
+
+
+def top_folder(repo: Path) -> Path:
+    return Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve()
+
+
+def empty_tree(repo: Path) -> str:
+    return git(repo, "hash-object", "-t", "tree", "--stdin", stdin="").strip()
+
+
+def base_commit(repo: Path, base: str | None = None) -> str:
+    """Where the change starts: the last commit shared with the base branch, or HEAD if there is no other branch."""
+    if not try_git(repo, "rev-parse", "--verify", "--quiet", "HEAD"):
+        return empty_tree(repo)
+    if not base:
+        base = try_git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        current = try_git(repo, "branch", "--show-current")
+        for name in ("origin/main", "origin/master", "main", "master", "develop"):
+            if not base and name != current and try_git(repo, "rev-parse", "--verify", "--quiet", name):
+                base = name
+    if not base:
+        return git(repo, "rev-parse", "HEAD").strip()
+    return git(repo, "merge-base", base, "HEAD").strip()
+
+
+def _entries(raw: str) -> dict[str, str]:
+    """{path: content hash or "deleted"} from git's raw diff output (-z)."""
+    parts, out = raw.split("\0"), {}
+    for info, path in zip(parts[::2], parts[1::2]):
+        _, _, _, new, status = info.split(" ")
+        out[path] = DELETED if status.startswith("D") else new
+    return out
+
+
+def changed_files(repo: Path, base: str) -> dict[str, str]:
+    """Every file whose content differs from `base`: committed, staged, unstaged and new ones not ignored by git.
+
+    Uses a temporary index and object folder, so the repo's own index is not touched. Git applies its line-ending
+    rules, so CRLF in the working tree and LF in the commit are the same content.
+    """
+    root = top_folder(repo)
+    index = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+    with tempfile.TemporaryDirectory(prefix="case-seal-") as tmp:
+        env = {"GIT_INDEX_FILE": str(Path(tmp) / "index"), "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+        (Path(tmp) / "objects").mkdir()
+        if index.is_file():
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
+        git(root, "add", "-A", env=env)
+        tree = git(root, "write-tree", env=env).strip()
+        return _entries(git(root, "diff-tree", "-r", "-z", "--no-renames", base, tree, env=env))
+
+
+def fingerprint(base: str, files: dict[str, str]) -> str:
+    text = "\n".join([base, *(f"{path}\0{content}" for path, content in sorted(files.items()))])
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+# --- tasks and seals ---------------------------------------------------------------------------------
+
+def find_task(project: Project, task_id: str) -> tuple[Path, dict]:
+    if not re.fullmatch(r"[A-Z][A-Z0-9]*-\d{3,}", task_id):
+        raise CaseError(f"'{task_id}' is not a task id")
+    folder = project.dir / "tasks"
+    files = sorted(folder.glob(f"{task_id}-*.md")) + sorted(folder.glob(f"{task_id}.md"))
+    if not files:
+        raise CaseError(f"unknown task {task_id} in project '{project.slug}'")
+    return files[0], parse_frontmatter(read_text(files[0])) or {}
+
+
+def task_repo(project: Project, task_id: str, name: str | None = None) -> tuple[Repo, dict]:
+    """The repo to look at, checked out on the task's branch."""
+    _, fm = find_task(project, task_id)
+    wanted = name or str(fm.get("repo") or "")
+    repos = [r for r in project.repos if r.name == wanted] or (
+        project.repos if not wanted and len(project.repos) == 1 else [])
+    if not repos:
+        raise CaseError(f"task {task_id} names no repo of project '{project.slug}'; give one with --repo")
+    branch = str(fm.get("branch") or "")
+    if branch and not name:  # the task's branch is the one of its own repo
+        current = try_git(repos[0].path, "branch", "--show-current")
+        if current != branch:
+            raise CaseError(f"repo '{repos[0].name}' is on branch '{current or '?'}', not on the task's '{branch}'")
+    return repos[0], fm
+
+
+def seal_path(project: Project, task_id: str) -> Path:
+    return project.dir / RECORDS / "seals" / f"{task_id}.json"
+
+
+def load_seals(project: Project, task_id: str) -> dict[str, dict]:
+    """{repo name: seal} of a task."""
+    try:
+        data = json.loads(seal_path(project, task_id).read_text(encoding="utf-8"))
+        return {k: v for k, v in data["repos"].items() if isinstance(v.get("files"), dict)}
+    except (OSError, ValueError, KeyError, AttributeError):
+        return {}
+
+
+def current_state(project: Project, task_id: str, repo: Repo, base: str | None = None) -> tuple[str, dict[str, str]]:
+    start = base_commit(repo.path, base)
+    files = changed_files(repo.path, start)
+    return start, files
+
+
+def seal_problems(repo: Repo, seal: dict) -> list[str]:
+    """What has changed since the review; empty if the seal still covers everything."""
+    now, sealed = changed_files(repo.path, seal["base"]), seal["files"]
+    out = [f"changed after the review: {p}" for p in sorted(sealed) if p in now and now[p] != sealed[p]]
+    out += [f"undone after the review: {p}" for p in sorted(sealed) if p not in now]
+    return out + [f"not in the review: {p}" for p in sorted(now) if p not in sealed]
+
+
+def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: str | None = None,
+            base: str | None = None, timeout: int = 280) -> dict:
+    """Seal the current state of the task's repo, if it is still the one that was reviewed and its tests pass."""
+    repo, _ = task_repo(project, task_id, name)
+    start, files = current_state(project, task_id, repo, base)
+    if not files:
+        raise CaseError(f"nothing to seal: '{repo.name}' has no change")
+    if fingerprint(start, files) != reviewed:
+        raise CaseError(f"the code is not the one that was reviewed: its fingerprint was {reviewed} and now it is "
+                        f"{fingerprint(start, files)}. Review the current change")
+    checks = []
+    if repo.test_command:
+        code = run_quietly(repo.test_command, repo.path, timeout, {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        checks.append({"command": repo.test_command, "exit": code})
+        if code != 0:
+            raise CaseError(f"not sealed: the tests of '{repo.name}' "
+                            + (f"did not finish in {timeout} s" if code is None else f"fail (exit {code})"))
+        if changed_files(repo.path, start) != files:
+            raise CaseError("not sealed: running the tests changed files of the repo; ignore them in git or remove them")
+    seal = {"fingerprint": reviewed, "base": start, "files": files, "reviewer": reviewer, "verdict": "approve",
+            "checks": checks, "sealed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    path = seal_path(project, task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"schema": 1, "task": task_id, "repos": {**load_seals(project, task_id), repo.name: seal}}
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    return seal
+
+
+def run_quietly(command: str, cwd: Path, timeout: float, env: dict | None = None) -> int | None:
+    """Exit code of a shell command, or None if it ran out of time; then its child processes are stopped too."""
+    group = {} if os.name == "nt" else {"start_new_session": True}
+    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env=env, **group)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            import signal
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return None
+
+
+def seal_report(project: Project, task_id: str, name: str | None = None, base: str | None = None) -> tuple[int, str]:
+    repo, _ = task_repo(project, task_id, name)
+    start, files = current_state(project, task_id, repo, base)
+    lines = [f"{task_id} in '{repo.name}': {len(files)} changed file(s)", f"fingerprint: {fingerprint(start, files)}"]
+    seal = load_seals(project, task_id).get(repo.name)
+    if not seal:
+        return 1, "\n".join([*lines, "seal: none"])
+    tests = ", ".join(f"{c['command']} (exit {c['exit']})" for c in seal["checks"]) or "the repo has no test_command"
+    who = f"reviewed by {seal['reviewer']} on {seal['sealed_at'][:16].replace('T', ' ')}; tests: {tests}"
+    problems = seal_problems(repo, seal)
+    if problems:
+        return 1, "\n".join([*lines, f"seal: EXPIRED ({who})", *(f"  {p}" for p in problems[:20])])
+    return 0, "\n".join([*lines, f"seal: valid ({who})"])
+
+
+# --- the commit gate (called by hooks/case_guard.py) -------------------------------------------------
+
+COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author", "--date", "--template",
+                      "--reuse-message", "--reedit-message", "--fixup", "--squash", "--trailer", "--cleanup"}
+
+
+def _pathspecs(args: list[str], valued: set[str]) -> tuple[list[str], set[str]]:
+    paths, flags, skip = [], set(), False
+    for a in args:
+        if skip:
+            skip = False
+        elif a.startswith("-") and a != "-":
+            flags.add(a)
+            skip = a in valued or bool(re.fullmatch(r"-[a-zA-Z]*[mFCct]", a))
+        else:
+            paths.append(a)
+    return paths, flags
+
+
+def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[str]]], commit: list[str]) -> str | None:
+    """Why `git commit` with these arguments, after these `git add`, would commit something no seal covers."""
+    repo = next((r for r in project.repos if is_within(folder, r.path)), None)
+    if repo is None:
+        return None  # not one of the project's repos
+    root = top_folder(folder)
+    head = try_git(root, "rev-parse", "--verify", "--quiet", "HEAD") or empty_tree(root)
+    going = _entries(git(root, "diff-index", "--cached", "-r", "-z", "--no-renames", head))
+    tracked = set(git(root, "ls-files", "-z", "-m", "-d").split("\0")) - {""}
+    new = set(git(root, "ls-files", "-z", "-o", "--exclude-standard").split("\0")) - {""}
+    named, flags = _pathspecs(commit, COMMIT_VALUE_FLAGS)
+    added = set(tracked) if "--all" in flags or any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", f) for f in flags) else set()
+    for at, args in [*adds, (folder, named)]:
+        paths, extra = _pathspecs(args, set())
+        if extra & {"-p", "--patch", "-i", "--interactive", "-e", "--edit"}:
+            return "stage part of a file in one command and commit in the next, so that the seal can be checked"
+        if extra & {"-A", "--all"} and not paths:
+            added |= tracked | new
+        if extra & {"-u", "--update"} and not paths:
+            added |= tracked
+        for p in paths:
+            if re.search(r"[*?\[$:]", p):
+                added |= tracked | new
+                continue
+            target = (at / p).resolve()
+            added |= {f for f in tracked | new if is_within((root / f).resolve(), target)}
+    for f in added:
+        path = root / f
+        going[f] = git(root, "hash-object", f"--path={f}", str(path)).strip() if path.is_file() else DELETED
+    if not going:
+        return None
+    best = sorted(going)
+    folder_of_seals = project.dir / RECORDS / "seals"
+    for file in folder_of_seals.glob("*.json") if folder_of_seals.is_dir() else []:
+        seal = load_seals(project, file.stem).get(repo.name)
+        if seal:
+            missing = sorted(p for p, content in going.items() if seal["files"].get(p) != content)
+            if not missing:
+                return None
+            best = min(best, missing, key=len)
+    shown = ", ".join(best[:5]) + (f" and {len(best) - 5} more" if len(best) > 5 else "")
+    return f"no review seal covers this content: {shown}"
+
+
+# --- acceptance --------------------------------------------------------------------------------------
+
+def set_done(project: Project, task_id: str) -> Path:
+    """Move a task from review to done, in its file and in the table of project.md."""
+    path, fm = find_task(project, task_id)
+    if fm.get("status") != "review":
+        raise CaseError(f"{task_id} is '{fm.get('status', '')}': only a task in review can be accepted")
+    with open(path, encoding="utf-8", newline="") as f:  # keep the file's own line endings
+        text = f.read()
+    raw, _ = split_frontmatter(text.replace("\r\n", "\n").removeprefix("\ufeff"))
+    cut = text.index("---", text.index("---") + 3) if raw else 0
+    today = datetime.now().date().isoformat()
+    front = re.sub(r"(?m)^(status:[ \t]*)[^\r\n]*", r"\g<1>done", text[:cut], count=1)
+    front = re.sub(r"(?m)^(updated:[ \t]*)[^\r\n]*", rf"\g<1>{today}", front, count=1)
+    _write(path, front + text[cut:])
+    index = project.dir / "project.md"
+    if index.is_file():
+        with open(index, encoding="utf-8", newline="") as f:
+            lines = f.read().split("\n")
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("|") and re.search(rf"\b{task_id}\b", line.split("|")[1]):
+                lines[i] = re.sub(r"\|(\s*)review(\s*)\|", r"|\1done\2|", line, count=1)
+        _write(index, "\n".join(lines))
+    return path
+
+
+def _write(path: Path, text: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def becomes_done(path: Path, new_text: str) -> bool:
+    """Whether writing `new_text` to a task file closes a task that is not closed now."""
+    def status(text: str) -> str:
+        fm = parse_frontmatter(text.replace("\r\n", "\n").removeprefix("\ufeff")) or {}
+        return str(fm.get("status", "")).strip().lower()
+    return status(new_text) == "done" and not (path.is_file() and status(read_text(path)) == "done")

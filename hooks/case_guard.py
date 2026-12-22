@@ -64,6 +64,10 @@ CONTENT_WORDS = {"tee", "out-file", "set-content", "add-content"}  # through a p
 GIT_FILE_VERBS = {"checkout", "restore", "reset", "mv", "rm"}
 GIT_WRITES = GIT_FILE_VERBS | {"add", "commit", "switch", "merge", "rebase", "pull", "clean", "apply", "cherry-pick",
                                "revert", "am"}
+ACCEPT = re.compile(r"case\.py[\"',\s]+accept\b", re.I)
+HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
+CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
+DONE_LINE = re.compile(r"(?im)^\s*status:\s*[\"']?done\b")
 SETTINGS_NAMES = {".claude", ".agents", "claude.md", "gemini.md", "project.toml"}
 # Inline code (python -c, a heredoc): the words that may be paths, calls that list a folder, and calls that write.
 CODE_WORD = re.compile(r"[^\s\"'`;|&<>()=,\[\]{}]+")
@@ -71,11 +75,17 @@ CODE_ROOT = re.compile(r"(walk|listdir|scandir|glob|iterdir|readdir(sync)?|chdir
 CODE_WRITE = re.compile(r"[\"'][rwax]?[bt]?[wax+][bt+]*[\"']|write|unlink|remove|rename|replace\(|rmtree|shutil|os\.system"
                         r"|subprocess", re.I)
 CODE_RUNS_INPUT = re.compile(r"\b(exec|eval|compile|system|popen|subprocess|spawn\w*|execsync)\b", re.I)
+# Python or JavaScript that starts no other program cannot run a command: the text that names one is just text.
+CODE_STARTS = re.compile(r"subprocess|system|popen|\b(exec|eval|spawn)\w*|child_process|check_(output|call)|getoutput"
+                         r"|__import__|importlib|\bpty\b|shell|`", re.I)
+SCRIPT_FILE = re.compile(r"\.(py|js|mjs|cjs|ts|rb|php)$", re.I)
 CODE_SYSTEM = re.compile(r"[\"']\s*(sudo\s+)?(mkfs|diskpart|shutdown|reboot)\b", re.I)
 
 
-PROTECTED_REASON = ("project.toml, CLAUDE.md, GEMINI.md, .claude/ and .agents/ are the project's settings and only "
+PROTECTED_REASON = (".case/ is written only by case.py; project.toml, CLAUDE.md, GEMINI.md, .claude/ and .agents/ are the project's settings and only "
                     "the user changes them. Show the user the exact change instead (for project.toml, the TOML to add).")
+ACCEPT_REASON = ("only the user accepts a task: ask them to run `case.py accept --task <ID>` in their own terminal, or "
+                 "to edit the file. Leave it in `review`")
 READONLY_REASON = ("this is a read-only session (CASE_READONLY): no writing and no shell. Read files with your file "
                    "tools; what needs a command (diffs, git log, test results) is in your brief; put what you would "
                    "write in your answer instead")
@@ -209,7 +219,7 @@ def main() -> None:
         # The project's settings are the user's: an agent that could edit them could remove this hook or plant
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
-                     project.dir / "GEMINI.md", project.dir / "project.toml"]
+                     project.dir / "GEMINI.md", project.dir / "project.toml", project.dir / ".case"]
     read_roots += session_output(req)
     # A shell `cd` moves the session's folder, also to folders it may only read (the engine, a shared folder): it
     # goes on working there, because every path is checked against the same roots. Anywhere else it must come back.
@@ -243,9 +253,26 @@ def main() -> None:
     def names(cmd: str, path: Path) -> bool:
         return re.search(re.escape(norm(path).rstrip("/")) + r"(?=$|[/\s\"';|&)])", cmd) is not None
 
+    def check_task_edit(path: Path) -> None:
+        from gates import becomes_done
+        if tool == "Write":
+            text = str(data.get("content", ""))
+        else:
+            text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if path.is_file() else ""
+            for edit in data.get("edits") or [data]:
+                old, new = (str(edit.get(k, "")).replace("\r\n", "\n") for k in ("old_string", "new_string"))
+                text = text.replace(old, new, -1 if edit.get("replace_all") else 1) if old else text or new
+        if becomes_done(path, text):
+            block(ACCEPT_REASON)
+
     def strict_shell(command: str) -> None:
         """The whole text is suspect: used when the command could not be read."""
         cmd = norm(command)
+        if ACCEPT.search(cmd):
+            block(ACCEPT_REASON)
+        if "seal" in (project.gates if project else ()) and HIDDEN_COMMIT.search(cmd):
+            block("this project commits only sealed code, and this command could not be read: run `git commit` alone, "
+                  "with a simple message")
         if WRITE_VERBS.search(cmd) or re.search(r"\bgit\b[^|;&]*\b(checkout|restore|reset|mv|rm)\b", cmd):
             for token in PATH_WORD.findall(command):
                 token = token.strip("\"'")
@@ -343,12 +370,21 @@ def main() -> None:
             always(command)
         for c in every:
             check_download(c, every)
+            run = sh.runner(c)[1]
+            script = run in sh.INTERPRETERS or (bool(c.outputs) and all(SCRIPT_FILE.search(w.text) for w in c.outputs))
             for code in [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]:
+                if script and not CODE_STARTS.search(code):
+                    continue
                 for pattern, reason in ALWAYS:
+                    text = norm(code)
                     if reason == SYSTEM:
                         pattern = CODE_SYSTEM.pattern
-                    if re.search(pattern, norm(code), re.I):
+                    else:  # os.system('…') and run(["git", "push", …]) alike
+                        text = re.sub(r"[\"'`,]", " ", text)
+                    if re.search(pattern, text, re.I):
                         block(reason)
+        if ACCEPT.search(norm(visible)) or any(ACCEPT.search(norm(t)) for c in every for t in code_of(c)):
+            block(ACCEPT_REASON)
         for rule in (project.rules if project else []):
             for pattern in rule.deny:
                 if re.search(pattern, norm(kept), re.I) or re.search(pattern, norm(visible), re.I | re.M):
@@ -411,9 +447,72 @@ def main() -> None:
                 check_code(code, at)
 
         check_writes(seen, paths)
+        if "done" in gates_on:
+            check_done(seen, paths)
+        if "seal" in gates_on:
+            check_commit(seen)
+
+    def code_of(c) -> list[str]:
+        return [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]
+
+    def is_task(path: Path) -> bool:
+        return is_within(path, project.dir / "tasks") and path.suffix.lower() == ".md"
+
+    def check_done(seen: list, paths) -> None:
+        """Commands that can be recognised as closing a task. A program that edits the file is not one of them."""
+        for c, at, values in seen:
+            written = [*c.outputs, *([w for w in c.words if w.kind == "path"] if write_kind(c)[0] else [])]
+            touches = any(is_task(resolve(t, at)) or resolve(t, at) == project.dir / "tasks"
+                          for t in paths(written, values))
+            if touches:
+                near = [x for x, *_ in seen if x.pipeline == c.pipeline]
+                carried = [d.body for x in near for d in x.heredocs] + [
+                    w.text for x in near for w in x.words if w.quoted or w.text.lower() != "done"]
+                if any(re.search(r"\bdone\b", t, re.I) and (not re.search(r"\n", t) or DONE_LINE.search(t))
+                       for t in carried):
+                    block(ACCEPT_REASON)
+            for code in code_of(c):
+                if "tasks" in code and CODE_WRITE.search(code) and CODE_CLOSES.search(code):
+                    block(ACCEPT_REASON)
+
+    def check_commit(seen: list) -> None:
+        """The seal is checked before the command runs, so nothing else may happen between the check and the commit."""
+        import gates
+        adds, other = [], ""
+        for c, at, values in seen:
+            words = [expand(w.text, values) for w in c.words]
+            i, h = next((n for n, t in enumerate(words) if sh.base(t) == "git" and c.words[n].kind == "path"), -1), sh.head(c)
+            verb, folder = "", at
+            if i >= 0:
+                i += 1
+                while i < len(words) and words[i].startswith("-"):
+                    if words[i] == "-C" and i + 1 < len(words):
+                        folder = resolve(words[i + 1], folder)
+                    i += 2 if words[i] in ("-C", "-c") else 1
+                verb = words[i] if i < len(words) else ""
+            if verb == "commit":
+                if other:
+                    block(f"this project commits only sealed code: run `git commit` in its own command, not after `{other}`")
+                try:
+                    problem = gates.commit_problem(project, folder, adds, words[i + 1:])
+                except CaseError as exc:
+                    problem = f"the seal could not be checked ({exc})"
+                if problem:
+                    block(f"this project commits only sealed code, and {problem}. Have the change reviewed and sealed "
+                          "(case.py seal --task <ID>)")
+            elif verb == "add":
+                adds.append((folder, words[i + 1:]))
+            elif c.outputs or not (verb in ("status", "diff", "log", "show", "branch", "rev-parse") or (
+                    h < len(words) and words[h].lower() in ("cd", "echo", "ls", "pwd", "true", "cat", "head", "tail", "set-location"))):
+                other = other or (words[h] if h < len(words) else "another command")
+            if any(HIDDEN_COMMIT.search(t) for t in [*code_of(c), *(w.text for w in c.words if w.kind == "shell"),
+                                                     *(d.body for d in c.heredocs if d.kind == "shell")]):
+                block("this project commits only sealed code: run `git commit` directly, not from another program")
 
     def reads_stdin(c, position: int) -> bool:
         """Whether this interpreter runs what it gets through the pipe: no script, module or inline code given."""
+        if c.heredocs:  # its input is the heredoc, checked as code
+            return False
         rest = [w.text for w in c.words[position + 1:]]
         while rest:
             arg = rest.pop(0)
@@ -423,7 +522,7 @@ def main() -> None:
                 rest = rest[1:]
             elif arg == "-m" or arg in sh.CODE_FLAGS or not arg.startswith("-"):
                 return False
-        return not c.heredocs
+        return True
 
     def check_download(c, every: list) -> None:
         position, run = sh.runner(c)
@@ -528,6 +627,8 @@ def main() -> None:
                 if re.search(r"[/\\~]|^\.\.?$", token) and not any(is_within(path, r) for r in [*write_roots, *read_roots]):
                     outside(token)
 
+    gates_on = project.gates if project else frozenset()
+
     if tool in READ_TOOLS:
         check_path(data.get("file_path") or data.get("notebook_path") or data.get("path"), read_roots, "reading")
         if tool == "Glob":
@@ -539,6 +640,8 @@ def main() -> None:
         check_path(raw, write_roots, "writing")
         if raw and is_protected(resolve(raw, cwd)):
             block(PROTECTED_REASON)
+        if raw and "done" in gates_on and is_task(resolve(raw, cwd)):
+            check_task_edit(resolve(raw, cwd))
     elif tool in SHELL_TOOLS:
         cmd = norm(data.get("command", ""))
         if readonly:  # no allowlist makes a shell read-only: read-only sessions get no shell at all

@@ -12,7 +12,8 @@ work in plain Markdown files you can read, search and edit.
 - **One session, one project.** File tools cannot open another project; shell commands that reach for one are blocked.
 - **A written trail.** Tasks, research, reviews and a daily journal live in a local folder, not in a chat.
 - **Agents with limits.** The one that writes code does not commit it, and the one that reviews it does not fix it.
-- **You accept the work.** The agents take a task up to `review`; the rules leave `done` to you.
+- **A review is for one exact code.** The approval is sealed with a fingerprint; if the code changes, the seal expires.
+- **You accept the work.** The agents take a task up to `review`; `done` is yours.
 
 It runs on Claude Code. A Codex layer is generated from the same sources, and Gemini can optionally review the work
 of Claude (see [Two model families](#two-model-families-optional)).
@@ -37,11 +38,11 @@ With a made-up project, `shop`:
 1. `/case:pm create a task to retry failed downloads` writes `tasks/SHOP-012-retry-downloads.md` with goal, scope,
    acceptance criteria and how to verify it, and waits for you to read it.
 2. `/case:developer implement SHOP-012` writes the code and tests in the repo and runs the verification.
-3. `code-reviewer` checks the diff against the task without having seen how it was written. Blockers go back to
-   `developer` once.
-4. `pm` records the evidence in the task and moves it to `review`.
+3. `code-reviewer` checks the diff against the task without having seen how it was written, and puts small faults in a
+   copy of the code to see if the tests notice. Blockers go back to `developer` once.
+4. `pm` seals the approved code, records the evidence in the task and moves it to `review`.
 5. `/case:git-manager commit SHOP-012 and open the PR` checks identity, secrets and the project's rules first.
-6. You accept it, and only then is it `done`.
+6. You accept it with `case.py accept`, and only then is it `done`.
 
 ## The agents
 
@@ -59,7 +60,28 @@ With a made-up project, `shop`:
 
 What each one receives and leaves behind, with an example: **[docs/agents.md](docs/agents.md)**.
 
-These limits are instructions to the model, not locks. What the code enforces is the next section.
+These limits are instructions to the model, not locks. What the code enforces is in the next two sections.
+
+## Checks that do not depend on a model
+
+```text
+$ python scripts/case.py seal --project shop --task SHOP-012
+seal: EXPIRED (reviewed by Gemini (<model>) on 2026-01-15 10:20; tests: pytest -q (exit 0))
+  changed after the review: src/fees.py
+
+$ python scripts/case.py sabotage --project shop --task SHOP-012
+12 fault(s) tried of 31 possible in 'shop': 11 noticed by the tests, 1 not
+The tests still pass with these faults:
+  src/fees.py:42: `>` → `>=`, in: if amount > limit:
+```
+
+- **`seal`** says whether the code is still the one that was reviewed.
+- **`sabotage`** says whether the tests notice small faults in the changed lines (Python, on a temporary copy).
+- **`accept`** is your command to move a task to `done`; the hook does not let an agent run it.
+
+Two lines in a project's `project.toml` make the hook enforce them: no commit without a valid seal, and no agent that
+closes a task. They are off by default. How they work and what they do not prove:
+**[docs/verification.md](docs/verification.md)**.
 
 ## The safety hook
 
@@ -150,6 +172,9 @@ case.py project new <slug> ...        create a project from the template
 case.py check [--project P]           validate configuration, projects, tasks and the plugin
 case.py next-id [--project P]         next free task ID
 case.py verify --project P [--task T] run the repos' test commands, no model involved
+case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
+case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
+case.py accept --task T               for you: move a task from review to done
 case.py setup                         install or update the plugin
 case.py trust --project P --yes       mark a workspace as trusted in Claude Code
 case.py hub | shared [--id ID]        the hub folder; the shared folders

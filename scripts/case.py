@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
-    ENGINE, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
+    ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
     clear_live_status, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
     write_live_status,
 )
@@ -306,7 +306,8 @@ def claude_md_for(project: Project) -> str:
 def project_body(project: Project) -> str:
     """The project part of a workspace's rules file, the same for every host."""
     repos = "\n".join(f"- `{r.name}`: `{r.path}`" for r in project.repos) or "- (none)"
-    rules = "\n".join(f"- [{r.level}] {r.text}" for r in project.rules) or "- (none)"
+    rules = "\n".join([f"- [{r.level}] {r.text}" for r in project.rules]
+                      + [f"- [gate] {GATES[g]}" for g in sorted(project.gates)]) or "- (none)"
     return f"""This session works on project `{project.slug}` only (vault `{project.vault.id}`). Its knowledge base is
 this folder: `project.md`, `tasks/`, `research/` and `journal/`. A safety hook blocks reading or writing
 other projects and writing outside this folder and the project's repos. `project.toml`, this file and
@@ -476,7 +477,9 @@ def new_project(vaults: list[Vault], slug: str, vault_id: str, name: str, prefix
         f'name = "{toml_name}"\nprefix = "{prefix}"\nstate = "active"\ngit_provider = "{provider}"\n'
         'commit_email = ""\n\n# [[repos]]\n# name = "my-repo"\n# path = "C:/path/to/my-repo"\n\n'
         '# [[rules]]\n# text = "No push except for production deploys"\n# level = "block"\n'
-        '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n', encoding="utf-8")
+        '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n\n'
+        '# [gates]\n# seal = true    # git commit needs a valid review seal\n'
+        '# done = true    # only you move a task to done, with case.py accept\n', encoding="utf-8")
     today = datetime.now().date().isoformat()
     template = read_text(TEMPLATES / "project.md")
     (folder / "project.md").write_text(
@@ -591,6 +594,28 @@ def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> 
     if len(text) > VERIFY_LIMIT:
         text = text[:VERIFY_LIMIT].rsplit("\n", 1)[0] + "\n  …"
     return (1 if failed else 0), text
+
+
+# --- acceptance --------------------------------------------------------------------------------------
+
+def accept(project: Project, task_id: str, yes: bool) -> int:
+    """The user accepts a task in review. The safety hook does not let an agent run it."""
+    import gates
+    path, fm = gates.find_task(project, task_id)
+    print(f"{task_id}: {fm.get('title', '')} ({fm.get('status', '')})")
+    if fm.get("repo") or len(project.repos) == 1:
+        try:
+            print(gates.seal_report(project, task_id)[1])
+        except CaseError as exc:
+            print(f"seal: not checked ({exc})")
+    if fm.get("status") == "review" and not yes:
+        if not sys.stdin.isatty():
+            raise CaseError("run it in your own terminal, or confirm with --yes")
+        if input("Accept it and mark it as done? [y/N] ").strip().lower() not in ("y", "yes", "s", "si", "sí"):
+            print("not accepted")
+            return 1
+    print(f"done: {gates.set_done(project, task_id)}")
+    return 0
 
 
 # --- check -------------------------------------------------------------------------------------------
@@ -739,6 +764,14 @@ def review_context(project: Project, task_id: str, base: str | None = None) -> s
     repo = repos[0]
     head = str(fm.get("branch") or "") or git_branch(repo.path) or "HEAD"
     base = base or default_base(repo.path, head)
+    seal_note = []
+    try:  # taken before the tests run, so that the seal can only cover what is shown here
+        import gates
+        start, changed = gates.current_state(project, task_id, repo, base)
+        mark = gates.fingerprint(start, changed)
+        seal_note = [f"## Fingerprint of the reviewed code\n\n`{mark}`: copy it in your answer, next to the verdict."]
+    except CaseError:
+        pass
     lines = [f"## Task\n\nRead `tasks/{files[0].name}` in the project folder.",
              f"## Repo\n\n`{repo.name}` at `{repo.path}`. Head: `{head}`. Base: `{base or 'unknown'}`."]
     if base:
@@ -746,6 +779,7 @@ def review_context(project: Project, task_id: str, base: str | None = None) -> s
         lines.append("## Committed change (git diff base...head)\n\n```diff\n" + _capped(git_out(repo.path, "diff", f"{base}...{head}")) + "\n```")
     lines.append("## Uncommitted work (git status --short; git diff HEAD)\n\n```text\n" + _capped(git_out(repo.path, "status", "--short")) + "\n```\n\n```diff\n" + _capped(git_out(repo.path, "diff", "HEAD")) + "\n```")
     code, out = verify(project, task_id)
+    lines += seal_note
     lines.append(f"## Tests (case.py verify, exit {code})\n\n```text\n" + _capped(out) + "\n```")
     return "\n\n".join(lines)
 
@@ -948,6 +982,22 @@ def main(argv: list[str] | None = None) -> int:
     vf = sub.add_parser("verify", help="run the tests of the project's repos (no model)")
     vf.add_argument("--project", required=True)
     vf.add_argument("--task", help="only the repo of this task")
+    se = sub.add_parser("seal", help="is the task's code still the one that was reviewed? (exit 0: yes)")
+    se.add_argument("--approve", action="store_true", help="seal the reviewed code; runs the tests first")
+    se.add_argument("--reviewed", metavar="FINGERPRINT", help="with --approve: what the reviewer saw")
+    se.add_argument("--reviewer", help="with --approve: who reviewed it, with the model")
+    sb = sub.add_parser("sabotage", help="do the tests notice small faults in the task's changed lines? (Python)")
+    sb.add_argument("--max", type=int, default=12, help="faults to try (default 12)")
+    sb.add_argument("--seconds", type=int, default=90, help="total time (default 90)")
+    for command in (se, sb):
+        command.add_argument("--task", required=True)
+        command.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
+        command.add_argument("--repo", help="default: the task's repo")
+        command.add_argument("--base", help="base branch (default: origin/HEAD, main, master or develop)")
+    ac = sub.add_parser("accept", help="for the user: move a task from review to done")
+    ac.add_argument("--task", required=True)
+    ac.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
+    ac.add_argument("--yes", action="store_true", help="do not ask")
     ni = sub.add_parser("next-id", help="print the next free task id of a project")
     ni.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
     sub.add_parser("setup", help="install or update the case plugin in Claude Code")
@@ -1050,6 +1100,25 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "verify":
             code, text = verify(find_project(a.project, vaults), a.task)
+            print(text)
+            return code
+        if a.cmd == "accept":
+            return accept(pick_project(vaults, a.project), a.task, a.yes)
+        if a.cmd == "sabotage":
+            import gates
+            import sabotage
+            repo, _ = gates.task_repo(pick_project(vaults, a.project), a.task, a.repo)
+            code, text = sabotage.sabotage(repo, a.base, max(1, a.max), a.seconds)
+            print(text)
+            return code
+        if a.cmd == "seal":
+            import gates
+            project = pick_project(vaults, a.project)
+            if a.approve:
+                if not a.reviewed or not (a.reviewer or "").strip():
+                    raise CaseError("--approve needs --reviewed <fingerprint> and --reviewer <who>")
+                gates.approve(project, a.task, a.reviewed, a.reviewer.strip(), a.repo, a.base)
+            code, text = gates.seal_report(project, a.task, a.repo, a.base)
             print(text)
             return code
         if a.cmd == "next-id":

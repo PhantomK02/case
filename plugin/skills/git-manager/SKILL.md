@@ -45,8 +45,14 @@ quoted to the user before acting.
 4. **Branch.** The task's `branch`. If it does not exist, create it from the base branch the task or the repo
    names, following the repo's naming style (see `git branch -a`). **No task IDs in branch names.**
 
+5. **Review seal.** `python "$CASE_HOME/scripts/case.py" seal --task <ID>`. If it is `EXPIRED` or `none`, say so before
+   committing. If the project rules include the `seal` gate, stop: the change needs a review, and the safety hook will
+   refuse the commit.
+
 ### Commit
 
+- One command with only `git add <paths> && git commit …`, or two separate ones: with the `seal` gate, the hook refuses
+  a commit that shares its command with anything else.
 - `git add` of **specific paths**, never `git add .` or `-A`.
 - Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`, with a scope if the repo uses
   them), in the language of the repo's history. Subject of 72 characters at most; a body with the why when it

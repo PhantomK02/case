@@ -13,7 +13,9 @@ dejan su trabajo en ficheros Markdown que puedes leer, buscar y editar.
   intentan llegar a otro se bloquean.
 - **Todo queda escrito.** Tareas, investigaciones, revisiones y un diario viven en una carpeta local, no en un chat.
 - **Agentes con límites.** Quien escribe el código no lo commitea, y quien lo revisa no lo arregla.
-- **El trabajo lo aceptas tú.** Los agentes llevan una tarea hasta `review`; las reglas te dejan a ti el `done`.
+- **Una revisión vale para un código exacto.** La aprobación se sella con una huella; si el código cambia, el sello
+  caduca.
+- **El trabajo lo aceptas tú.** Los agentes llevan una tarea hasta `review`; el `done` es tuyo.
 
 Funciona con Claude Code. La capa de Codex se genera desde las mismas fuentes y, si quieres, Gemini puede revisar el
 trabajo de Claude (ver [Dos familias de modelos](#dos-familias-de-modelos-opcional)).
@@ -38,12 +40,12 @@ Con un proyecto inventado, `shop`:
 1. `/case:pm crea una tarea para reintentar las descargas fallidas` escribe `tasks/SHOP-012-retry-downloads.md` con
    objetivo, alcance, criterios de aceptación y cómo verificarla, y espera a que la leas.
 2. `/case:developer implementa SHOP-012` escribe el código y los tests en el repo y ejecuta la verificación.
-3. `code-reviewer` compara el diff con la tarea sin haber visto cómo se escribió. Los bloqueos vuelven a `developer`
-   una vez.
-4. `pm` apunta la evidencia en la tarea y la pasa a `review`.
+3. `code-reviewer` compara el diff con la tarea sin haber visto cómo se escribió, y mete fallos pequeños en una copia
+   del código para ver si los tests los detectan. Los bloqueos vuelven a `developer` una vez.
+4. `pm` sella el código aprobado, apunta la evidencia en la tarea y la pasa a `review`.
 5. `/case:git-manager commitea SHOP-012 y abre la PR` comprueba antes la identidad, los secretos y las reglas del
    proyecto.
-6. La aceptas, y solo entonces está en `done`.
+6. La aceptas con `case.py accept`, y solo entonces está en `done`.
 
 ## Los agentes
 
@@ -61,7 +63,37 @@ Con un proyecto inventado, `shop`:
 
 Qué recibe y qué deja cada uno, con un ejemplo: **[docs/agents.md](docs/agents.md)** (en inglés).
 
-Estos límites son instrucciones al modelo, no candados. Lo que impide el código está en el apartado siguiente.
+Estos límites son instrucciones al modelo, no candados. Lo que impide el código está en los dos apartados siguientes.
+
+## Comprobaciones que no dependen de un modelo
+
+```text
+$ python scripts/case.py seal --project shop --task SHOP-012
+seal: EXPIRED (reviewed by Gemini (<model>) on 2026-01-15 10:20; tests: pytest -q (exit 0))
+  changed after the review: src/fees.py
+
+$ python scripts/case.py sabotage --project shop --task SHOP-012
+12 fault(s) tried of 31 possible in 'shop': 11 noticed by the tests, 1 not
+The tests still pass with these faults:
+  src/fees.py:42: `>` → `>=`, in: if amount > limit:
+```
+
+- **`seal`** dice si el código sigue siendo el que se revisó.
+- **`sabotage`** dice si los tests detectan fallos pequeños en las líneas cambiadas (Python, en una copia temporal).
+- **`accept`** es tu orden para pasar una tarea a `done`; el hook no deja que la ejecute un agente.
+
+Con dos líneas en el `project.toml` de un proyecto, el hook lo impone: no hay commit sin sello válido y ningún agente
+cierra una tarea. Vienen apagadas:
+
+```toml
+[gates]
+seal = true    # git commit necesita un sello de revisión válido
+done = true    # solo tú pasas una tarea a done
+```
+
+Cómo funcionan y qué no demuestran: **[docs/verification.md](docs/verification.md)** (en inglés). En resumen: el
+sello no dice que la revisión fuera buena, y un programa lanzado por un agente podría falsificarlo. Es un control
+contra errores, no contra un atacante.
 
 ## El hook de seguridad
 

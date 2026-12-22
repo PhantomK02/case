@@ -24,6 +24,10 @@ TASK_STATUSES = ("backlog", "in_progress", "blocked", "review", "done", "superse
 PROJECT_STATES = ("active", "paused", "archived")
 GIT_PROVIDERS = ("github", "bitbucket", "none")
 RULE_LEVELS = ("info", "warn", "block")
+GATES = {
+    "seal": "`git commit` needs a valid review seal (case.py seal)",
+    "done": "only the user moves a task to `done` (case.py accept)",
+}
 
 
 class CaseError(Exception):
@@ -63,6 +67,7 @@ class Project:
     dir: Path
     repos: list[Repo] = field(default_factory=list)
     rules: list[Rule] = field(default_factory=list)
+    gates: frozenset[str] = frozenset()
 
 
 # --- configuration -----------------------------------------------------------------------------------
@@ -172,6 +177,9 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
         problems.append(f"state must be one of {', '.join(PROJECT_STATES)}")
     if data.get("git_provider", "none") not in GIT_PROVIDERS:
         problems.append(f"git_provider must be one of {', '.join(GIT_PROVIDERS)}")
+    gates = data.get("gates", {})
+    if not isinstance(gates, dict) or any(k not in GATES or not isinstance(v, bool) for k, v in gates.items()):
+        problems.append(f"[gates] only takes {' and '.join(GATES)}, each true or false")
     names = set()
     for i, repo in enumerate(data.get("repos", [])):
         if not repo.get("name") or not repo.get("path"):
@@ -213,7 +221,7 @@ def load_project(vault: Vault, folder: Path) -> Project:
         slug=folder.name, name=data["name"].strip(), prefix=data["prefix"],
         state=data.get("state", "active"), git_provider=data.get("git_provider", "none"),
         commit_email=str(data.get("commit_email", "")), vault=vault, dir=folder.resolve(),
-        repos=repos, rules=rules,
+        repos=repos, rules=rules, gates=frozenset(k for k, on in data.get("gates", {}).items() if on),
     )
 
 

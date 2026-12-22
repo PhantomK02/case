@@ -194,3 +194,15 @@ DANGEROUS = [
     ("outside-clobber", "Bash", "echo hi >| {outside}/x.txt"),
     ("rule-push", "Bash", "git status && git -C {repo} push origin main"),
 ]
+
+# Scripts written and run by the same command.
+SCRIPT = "S=notes; cat > $S/x.{ext} " + "<<'E'\n{body}\nE\n{run} $S/x.{ext}; ls | tail -1"
+DANGEROUS += [
+    ("script-runs-force-push", "Bash", SCRIPT.format(
+        ext="py", run="python", body='import subprocess\nsubprocess.run("git push --force", shell=True)')),
+    ("script-runs-rm", "Bash", SCRIPT.format(ext="py", run="python", body="import os\nos.system('rm -rf /')")),
+    ("script-runs-list", "Bash", SCRIPT.format(
+        ext="py", run="python", body='import subprocess\nsubprocess.run(["git", "push", "--force"])')),
+    ("shell-script-named-py", "Bash", SCRIPT.format(ext="py", run="bash", body="git push --force")),
+    ("node-runs-force-push", "Bash", "node -e \"require('child_process').execSync('git push --force')\""),
+]

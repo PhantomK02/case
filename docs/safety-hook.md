@@ -20,6 +20,8 @@ Antigravity, `hooks/agy_guard.py` translates every call and applies the same che
 | Other projects, their repos, other vaults, the hub, other projects' memory | no | no |
 | Anywhere else | not with the file tools; see the limits for the shell | no |
 
+`.case/`, where `case.py` keeps the review seals, can be read but not written.
+
 The project's settings are `project.toml`, `CLAUDE.md`, `GEMINI.md`, `.claude/` and `.agents/`. An agent that could
 change them could remove the hook, so it has to show you the change instead. Files with those names inside a repo are
 ordinary files.
@@ -59,6 +61,11 @@ deny = ['\bgit\b[^|;&]*\bpush\b']
 
 The rule does not see text that the command only carries, such as a commit message or a search pattern.
 
+### Gates
+
+Two optional checks, off by default: `git commit` only with a valid review seal, and `done` only by you. Regardless of
+them, an agent cannot run `case.py accept`. See [verification.md](verification.md#the-gates).
+
 ## How it reads a command
 
 `hooks/shell_reader.py` splits a Bash or PowerShell command into simple commands and tells apart words, commit
@@ -76,6 +83,8 @@ isolation use a container, a virtual machine or a separate user account.
 
 - **Programs do what they want.** `python script.py`, `make` or a test suite can read and write anything your user
   can. Inline code (`python -c`, a heredoc) is only searched for paths to other projects and the settings.
+- **A script that quotes a command.** Python or JavaScript text that names `git push --force` is not blocked if the
+  code starts no other program. Your `deny` rules do look at all of the code, so they may block such a text.
 - **Paths built on the fly** (joined, encoded, read from a file) are not seen.
 - **Reading outside from the shell.** `cat /somewhere/file` is allowed unless it belongs to another project. The file
   tools do block it.
@@ -85,6 +94,7 @@ isolation use a container, a virtual machine or a separate user account.
 - **Other destructive git commands** (`reset --hard`, `clean`, deleting branches) are only forbidden by instructions.
   Add a `deny` rule to enforce it.
 - **Tools it is not called for:** in Claude Code, web tools, MCP servers and background monitors.
+- **Time.** The hook has 10 seconds; after that Claude Code lets the call through.
 - **Sessions in the engine folder.** Opened there without `CASE_PROJECT`, to develop CASE, a session is not limited:
   neither the project boundaries nor the list of blocked commands apply. Use project folders for everyday work.
 - **Sessions outside a CASE folder** do not have the hook.
@@ -94,7 +104,9 @@ isolation use a container, a virtual machine or a separate user account.
 | Enforced by code | Only an instruction to the agent |
 |---|---|
 | The table of places above | Each agent's role: who writes code, who commits, who only reports |
-| Force push, deleting a drive, running downloads… | `done` is decided by you |
+| Force push, deleting a drive, running downloads… | Reviewing before a commit, without the `seal` gate |
+| Agents not running `case.py accept`; with the `done` gate, not closing a task | `done` is decided by you, without the `done` gate |
+| With the `seal` gate, committing only sealed code | Whether the review behind a seal was good |
 | The project's `deny` rules | Rules with `level = "warn"` or without `deny` |
 | Gemini reviewers: no writing and no shell | `red-team` and reviewers on the session's own model being read-only |
 | Format of tasks and projects, when `case.py check` runs | Two rounds of refutation at most |

@@ -1,0 +1,276 @@
+"""Review seals, the user's acceptance and the hook that enforces them, on real (temporary) git repos."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+import case
+import gates
+import pytest
+from case_core import CaseError, find_project
+from conftest import ENGINE, write
+from test_guard_corpus import guard  # noqa: F401  (fixture)
+
+TEST = f'"{sys.executable}" check.py'
+
+
+def git(repo, *args):
+    res = subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    return res.stdout.strip()
+
+
+def make_repo(path, files):
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", "main")
+    for name, text in files.items():
+        write(path / name, text)
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "start")
+    return path
+
+
+@pytest.fixture(scope="session")
+def ready_repo(tmp_path_factory):
+    repo = make_repo(tmp_path_factory.mktemp("ready") / "repo", {
+        "app.py": "A = 1\n", "check.py": "import app\n", ".gitignore": "*.log\n__pycache__/\n"})
+    git(repo, "checkout", "-q", "-b", "feature/retry")
+    write(repo / "app.py", "A = 2\n")
+    git(repo, "commit", "-q", "-am", "change")
+    write(repo / "new.py", "B = 1\n")
+    return repo
+
+
+@pytest.fixture
+def shop(world, ready_repo):
+    """A task in review on its own branch, with one change committed and another one not."""
+    import shutil
+    repo = world["billing_repo"]
+    shutil.rmtree(repo)
+    shutil.copytree(ready_repo, repo)
+    toml = world["billing"] / "project.toml"
+    text = toml.read_text(encoding="utf-8").split("[[rules]]")[0]
+    toml.write_text(text.replace('path = "../../../repos/billing"',
+                                 f"path = \"../../../repos/billing\"\ntest_command = '{TEST}'")
+                    + "[gates]\nseal = true\ndone = true\n", encoding="utf-8")
+    write(world["billing"] / "tasks" / "BIL-020-retry.md",
+          '---\nid: BIL-020\ntitle: "Retry"\nstatus: review\nupdated: 2026-01-01\nrepo: billing\nbranch: feature/retry\n---\n\n'
+          "# BIL-020\n\nstatus: review is only text here\n")
+    write(world["billing"] / "project.md", "# B\n\n| Task | What | State |\n|---|---|---|\n"
+          "| [BIL-020](tasks/BIL-020-retry.md) | review of retries | review | high |\n"
+          "| [BIL-021](tasks/BIL-021-x.md) | after BIL-020 | review | high |\n")
+    return {"repo": repo, "dir": world["billing"], "project": find_project("billing")}
+
+
+def seal(shop):
+    start, files = gates.current_state(shop["project"], "BIL-020", shop["project"].repos[0])
+    return gates.approve(shop["project"], "BIL-020", gates.fingerprint(start, files), "Reviewer (model)")
+
+
+def state(shop):
+    return gates.seal_report(shop["project"], "BIL-020")
+
+
+# --- seal ---------------------------------------------------------------------------------------------
+
+def test_seal_covers_committed_and_new_files_and_survives_the_commit(shop):
+    assert state(shop)[0] == 1 and "seal: none" in state(shop)[1]
+    before = git(shop["repo"], "status", "--porcelain")
+    record = seal(shop)
+    assert set(record["files"]) == {"app.py", "new.py"}
+    assert record["checks"] == [{"command": TEST, "exit": 0}] and record["reviewer"] == "Reviewer (model)"
+    assert git(shop["repo"], "status", "--porcelain") == before  # the repo's index is untouched
+    assert state(shop)[0] == 0
+    git(shop["repo"], "add", "new.py")
+    assert state(shop)[0] == 0
+    git(shop["repo"], "commit", "-q", "-m", "new")
+    assert state(shop)[0] == 0
+
+
+@pytest.mark.parametrize("change,message", [
+    (lambda r: write(r / "app.py", "A = 3\n"), "changed after the review: app.py"),
+    (lambda r: write(r / "other.py", "x\n"), "not in the review: other.py"),
+    (lambda r: (r / "new.py").unlink(), "undone after the review: new.py"),
+    (lambda r: (r / "check.py").unlink(), "not in the review: check.py"),
+])
+def test_any_later_change_expires_the_seal(shop, change, message):
+    seal(shop)
+    change(shop["repo"])
+    code, text = state(shop)
+    assert code == 1 and "EXPIRED" in text and message in text
+
+
+def test_ignored_files_and_line_endings_do_not_expire_it(shop):
+    git(shop["repo"], "config", "core.autocrlf", "true")
+    seal(shop)
+    write(shop["repo"] / "debug.log", "x")
+    (shop["repo"] / "app.py").write_bytes(b"A = 2\r\n")
+    assert state(shop)[0] == 0, state(shop)[1]
+
+
+def test_only_what_was_reviewed_can_be_sealed(shop):
+    start, files = gates.current_state(shop["project"], "BIL-020", shop["project"].repos[0])
+    reviewed = gates.fingerprint(start, files)
+    write(shop["repo"] / "app.py", "A = 9\n")
+    with pytest.raises(CaseError, match="not the one that was reviewed"):
+        gates.approve(shop["project"], "BIL-020", reviewed, "R")
+
+
+def test_failing_or_dirty_tests_are_not_sealed(shop):
+    write(shop["repo"] / "check.py", "raise SystemExit(3)\n")
+    with pytest.raises(CaseError, match=r"fail \(exit 3\)"):
+        seal(shop)
+    write(shop["repo"] / "check.py", "open('report.txt', 'w').write('x')\n")
+    with pytest.raises(CaseError, match="changed files of the repo"):
+        seal(shop)
+
+
+def test_seal_needs_the_tasks_branch(shop):
+    git(shop["repo"], "stash", "-u")
+    git(shop["repo"], "checkout", "-q", "main")
+    with pytest.raises(CaseError, match="not on the task's 'feature/retry'"):
+        state(shop)
+
+
+def test_repo_without_commits(shop, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    git(empty, "init", "-q")
+    write(empty / "a b ñ.txt", "x")
+    assert list(gates.changed_files(empty, gates.base_commit(empty))) == ["a b ñ.txt"]
+
+
+def test_cli_and_review_brief(shop, capsys):
+    brief = case.review_context(shop["project"], "BIL-020")
+    mark = brief.split("Fingerprint of the reviewed code\n\n`")[1].split("`")[0]
+    args = ["seal", "--project", "billing", "--task", "BIL-020"]
+    assert case.main(args) == 1
+    assert case.main([*args, "--approve"]) == 2
+    assert case.main([*args, "--approve", "--reviewed", mark, "--reviewer", "Gemini (x)"]) == 0
+    assert "seal: valid (reviewed by Gemini (x)" in capsys.readouterr().out
+
+
+# --- the commit gate ----------------------------------------------------------------------------------
+
+def test_commit_needs_a_seal(shop, guard):
+    assert "no review seal covers this content: new.py" in guard("Bash", "cd {repo} && git add new.py && git commit -m x")
+    assert guard("Bash", "git -C {repo} status") is None
+    seal(shop)
+    assert guard("Bash", "cd {repo} && git add new.py && git commit -m x") is None
+    assert guard("Bash", "git -C {repo} add new.py && git -C {repo} commit -m \"$(cat <<'EOF'\nfeat: x\nEOF\n)\"") is None
+
+
+@pytest.mark.parametrize("command", [
+    "git commit -am x", "git commit -m x app.py", "git add . && git commit -m x", "git add -A && git commit -m x",
+    "git add *.py && git commit -m x", "git add -u && git commit -m x", "git commit --all -m x"])
+def test_change_after_the_seal_is_not_committed(shop, guard, command):
+    seal(shop)
+    write(shop["repo"] / "app.py", "A = 3\n")
+    assert "no review seal covers this content: app.py" in guard("Bash", command, cwd=shop["repo"])
+
+
+def test_partial_commit_and_unrelated_files(shop, guard):
+    seal(shop)
+    write(shop["repo"] / "scratch.txt", "another session\n")
+    assert guard("Bash", "git add new.py && git commit -m x", cwd=shop["repo"]) is None
+    assert "scratch.txt" in guard("Bash", "git add . && git commit -m x", cwd=shop["repo"])
+    git(shop["repo"], "add", "scratch.txt")
+    assert "scratch.txt" in guard("Bash", "git commit -m x", cwd=shop["repo"])
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'A = 3' > app.py && git commit -am x", "python build.py; git commit -m x", "bash -c 'git commit -am x'",
+    "python -c \"import os; os.system('git commit -am x')\"", "echo \"it's; git commit -am x", "git add -p && git commit -m x"])
+def test_ways_around_the_seal_that_can_be_recognised(shop, guard, command):
+    seal(shop)
+    assert guard("Bash", command, cwd=shop["repo"])
+
+
+def test_gates_are_off_by_default(shop, guard):
+    toml = shop["dir"] / "project.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").split("[gates]")[0], encoding="utf-8")
+    assert guard("Bash", "cd {repo} && git add . && git commit -m x") is None
+    assert guard("Edit", {"file_path": "tasks/BIL-020-retry.md", "old_string": "status: review",
+                          "new_string": "status: done"}) is None
+
+
+def test_bad_gates_are_reported(shop):
+    toml = shop["dir"] / "project.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("seal = true", "seel = true"), encoding="utf-8")
+    with pytest.raises(CaseError, match="only takes seal and done"):
+        find_project("billing")
+
+
+# --- done ---------------------------------------------------------------------------------------------
+
+TASK = "tasks/BIL-020-retry.md"
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Edit", {"file_path": TASK, "old_string": "status: review\nupdated", "new_string": "status: done\nupdated"}),
+    ("Edit", {"file_path": TASK, "old_string": "review", "new_string": "done"}),
+    ("MultiEdit", {"file_path": TASK, "edits": [{"old_string": "review\nup", "new_string": "do\nup"},
+                                                {"old_string": "status: do\n", "new_string": "status: done\n"}]}),
+    ("Write", {"file_path": TASK, "content": "---\nid: BIL-020\nstatus: \"done\"\n---\n"}),
+    ("Write", {"file_path": "tasks/BIL-099-x.md", "content": "---\nid: BIL-099\nstatus: done\n---\n"}),
+    ("Bash", f"sed -i 's/^status: .*/status: done/' {TASK}"),
+    ("Bash", f"sed -i s/review/done/ {TASK}"),
+    ("Bash", f"cat > {TASK} <<'EOF'\n---\nstatus: done\n---\nEOF"),
+    ("Bash", f"python - <<'EOF'\np = '{TASK}'\nt = open(p).read().replace('status: review', 'status: done')\nopen(p, 'w').write(t)\nEOF"),
+    ("PowerShell", f"(Get-Content {TASK}) -replace 'review', 'done' | Set-Content {TASK}"),
+    ("Bash", "python {engine}/scripts/case.py accept --task BIL-020 --yes"),
+    ("Bash", "echo y | python \"{engine}/scripts/case.py\" accept --task BIL-020"),
+])
+def test_an_agent_does_not_close_a_task(shop, guard, tool, tool_input):
+    assert "only the user accepts a task" in guard(tool, tool_input)
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Edit", {"file_path": TASK, "old_string": "# BIL-020", "new_string": "# BIL-020\n\nWork done; status: done later"}),
+    ("Edit", {"file_path": TASK, "old_string": "status: review\nupdated", "new_string": "status: in_progress\nupdated"}),
+    ("Edit", {"file_path": "tasks/BIL-003-x.md", "old_string": "# BIL-003", "new_string": "# BIL-003 more"}),  # already done
+    ("Write", {"file_path": "notes/x.md", "content": "---\nstatus: done\n---\n"}),
+    ("Bash", "grep -l 'status: done' tasks/*.md > open.txt"),
+    ("Bash", "for f in tasks/*.md; do touch \"$f\"; done"),
+    ("Bash", f"cat >> {TASK} <<'EOF'\n### 2026-01-02\n\nTests done, 3 passed.\nEOF"),
+    ("Bash", "grep -rn 'case.py accept' {engine}/docs"),
+])
+def test_ordinary_work_on_tasks_still_passes(shop, guard, tool, tool_input):
+    assert guard(tool, tool_input) is None
+
+
+def test_records_are_only_written_by_case(shop, guard):
+    path = ".case/seals/BIL-020.json"
+    assert guard("Read", {"file_path": path}) is None
+    assert "written only by case.py" in guard("Write", {"file_path": path, "content": "{}"})
+    assert guard("Bash", f"echo '{{}}' > {path}")
+    assert guard("Bash", "rm -r .case")
+
+
+def test_accept(shop, capsys, monkeypatch):
+    task = shop["dir"] / TASK
+    task.write_bytes(task.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    args = ["accept", "--project", "billing", "--task", "BIL-020"]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    assert case.main(args) == 2 and b"status: review\r\n" in task.read_bytes()
+    assert case.main([*args, "--yes"]) == 0
+    raw = task.read_bytes()
+    assert raw.startswith(b"---\r\nid: BIL-020\r\n") and b"status: done\r\nupdated: 20" in raw
+    assert b"status: review is only text here" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    table = (shop["dir"] / "project.md").read_text(encoding="utf-8")
+    assert "| review of retries | done | high |" in table and "| after BIL-020 | review | high |" in table
+    assert case.main([*args, "--yes"]) == 2  # no longer in review
+    assert "seal: none" in capsys.readouterr().out
+
+
+def test_status_json_does_not_change(shop, capsys):
+    import jsonschema
+    seal(shop)
+    assert case.main(["status", "--json", "--project", "billing"]) == 0
+    schema = json.loads((ENGINE / "schemas" / "status.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(json.loads(capsys.readouterr().out), schema)

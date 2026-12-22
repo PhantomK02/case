@@ -57,7 +57,9 @@ A second pair of eyes on one change.
 
 - **Receives:** the task and its diff, with a clean context.
 - **Does:** checks criteria, correctness, tests, scope, secrets and project rules, and runs the tests.
-- **Leaves:** a verdict (`approve` or `changes requested`) and findings with location and evidence. It says so when a
+- **Leaves:** a verdict (`approve` or `changes requested`), the fingerprint of the code it saw and findings with
+  location and evidence. For Python it also reports the faults that the tests do not notice
+  ([verification.md](verification.md)). It says so when a
   change deserves a security audit.
 - **Does not:** fix what it finds, or approve without saying which tests it could not run.
 

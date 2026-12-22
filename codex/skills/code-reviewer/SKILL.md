@@ -34,10 +34,15 @@ Use the task's base branch, or the repo's default branch (`git symbolic-ref refs
 
 ## Steps
 
-1. Read the task's spec and criteria, then the whole diff. Open the surrounding code where a change depends on it;
+1. Take the fingerprint of the code you are about to review: the brief gives it, or run
+   `python "$CASE_HOME/scripts/case.py" seal --task <ID>`. The approval will be valid only for that exact code.
+   Then read the task's spec and criteria, and the whole diff. Open the surrounding code where a change depends on it;
    do not review lines without their context.
 2. Run the repo's `test_command` (and the task's Verification commands if they are read-only). Report the result
-   as evidence; do not fix failures.
+   as evidence; do not fix failures. For Python changes, also run
+   `python "$CASE_HOME/scripts/case.py" sabotage --task <ID>`: it puts small faults in a copy and says which ones the
+   tests do not notice. Judge each one: it is a finding if a real mistake there would go unseen, not if the fault
+   makes no difference.
 3. Check, in this order:
    - **Spec and criteria**: every acceptance criterion is met by the change; say which ones are not, or are only
      claimed.
@@ -56,7 +61,7 @@ Use the task's base branch, or the repo's default branch (`git symbolic-ref refs
 
 ### Hand back
 
-The verdict, the test result, the findings as a table (severity, location, problem, evidence) and, if applicable,
+The verdict, the **fingerprint** of the code reviewed, the test result, the findings as a table (severity, location, problem, evidence) and, if applicable,
 the **`needs red-team`** signal. `pm` records them in the task; `developer` fixes the blockers.
 
 ## Limits

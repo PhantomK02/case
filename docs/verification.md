@@ -176,6 +176,9 @@ done = true    # only you move a task to done
 secrets = true # agents do not open files that hold secrets, and no commit carries one
 ```
 
+To have the new projects of a vault start with some of them, add `gates = ["seal"]` to its `[[vaults]]` in `config.toml`:
+`case.py project new` writes them in the `project.toml`. Projects that already exist do not change.
+
 **`seal`.** Before a `git commit` in one of the project's repos, the hook works out what would go in (what is staged,
 plus what `git add`, `-a` or the paths in the same command would add) and compares it with the project's seals. One
 seal has to cover all of it. New files you are not adding do not matter. Only `git add` and commands that just look

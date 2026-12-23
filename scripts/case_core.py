@@ -42,6 +42,7 @@ class Vault:
     name: str
     path: Path
     history: Path | None = None  # where case.py history keeps old versions, outside the vault
+    gates: frozenset[str] = frozenset()  # the gates its new projects start with
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,10 @@ def load_vaults(path: Path | None = None) -> list[Vault]:
         history = _abs(raw["history"], path.parent) if raw.get("history") else None
         if history and (is_within(history, vpath.resolve()) or is_within(vpath.resolve(), history)):
             raise CaseError(f"{path.name}: the history of vault '{vid}' must be outside the vault")
-        vaults.append(Vault(vid, str(raw.get("name") or vid), vpath.resolve(), history))
+        gates = raw.get("gates", [])
+        if not isinstance(gates, list) or any(g not in GATES for g in gates):
+            raise CaseError(f"{path.name}: the gates of vault '{vid}' must be a list with any of {', '.join(GATES)}")
+        vaults.append(Vault(vid, str(raw.get("name") or vid), vpath.resolve(), history, frozenset(gates)))
     if not vaults:
         raise CaseError(f"{path.name} defines no [[vaults]]")
     return vaults

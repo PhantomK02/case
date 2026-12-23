@@ -537,15 +537,18 @@ def new_project(vaults: list[Vault], slug: str, vault_id: str, name: str, prefix
         raise CaseError(f"folder projects/{slug} already exists in vault '{vault_id}'")
     for sub in ("tasks", "research", "journal"):
         (folder / sub).mkdir(parents=True)
+    lines = {"seal": "seal = true    # git commit needs a valid review seal\n",
+             "done": "done = true    # only you move a task to done, with case.py accept\n",
+             "secrets": "secrets = true # agents do not open .env and key files, and no commit carries a secret\n"}
+    gates = ("" if vault.gates else "# ") + "[gates]\n"
+    gates += "".join(("" if gate in vault.gates else "# ") + line for gate, line in lines.items())
     toml_name = name.replace("\\", "\\\\").replace('"', '\\"')
     (folder / "project.toml").write_text(
         f'name = "{toml_name}"\nprefix = "{prefix}"\nstate = "active"\ngit_provider = "{provider}"\n'
         'commit_email = ""\n\n# [[repos]]\n# name = "my-repo"\n# path = "C:/path/to/my-repo"\n\n'
         '# [[rules]]\n# text = "No push except for production deploys"\n# level = "block"\n'
         '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n# hint = "leave the commit local and tell the user"\n\n'
-        '# [gates]\n# seal = true    # git commit needs a valid review seal\n'
-        '# done = true    # only you move a task to done, with case.py accept\n'
-        '# secrets = true # agents do not open .env and key files, and no commit carries a secret\n', encoding="utf-8")
+        + gates, encoding="utf-8")
     today = datetime.now().date().isoformat()
     template = read_text(TEMPLATES / "project.md")
     (folder / "project.md").write_text(

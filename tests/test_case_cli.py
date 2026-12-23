@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -180,6 +181,20 @@ def test_project_new(world, capsys):
     assert p.name == 'My "Blog"' and p.vault.id == "personal"
     assert (p.dir / ".claude" / "settings.json").exists()
     assert {d.name for d in p.dir.iterdir()} >= {"tasks", "research", "journal", "project.md", "project.toml"}
+
+
+def test_project_new_starts_with_the_gates_of_its_vault(world, capsys):
+    config = Path(os.environ["CASE_CONFIG"])
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace('id = "personal"\n', 'id = "personal"\ngates = ["seal"]\n', 1), encoding="utf-8")
+    before = {p.slug: p.gates for p in scan(load_vaults())[0]}
+    code, out, _ = run(capsys, "project", "new", "blog", "--vault", "personal", "--name", "Blog", "--prefix", "BLOG")
+    assert code == 0, out
+    after = {p.slug: p.gates for p in scan(load_vaults())[0]}
+    assert after.pop("blog") == {"seal"} and after == before
+    config.write_text(text.replace('id = "personal"\n', 'id = "personal"\ngates = ["nope"]\n', 1), encoding="utf-8")
+    with pytest.raises(CaseError, match="gates of vault 'personal'"):
+        load_vaults()
 
 
 @pytest.mark.parametrize("args,msg", [

@@ -1,0 +1,11 @@
+[
+ {"id": "playcanvas__engine-9002", "image": "starryzhang/sweb.eval.x86_64.playcanvas_1776_engine-9002@sha256:18b687e8915927075d2956ed222b3ecce4a36cb0898b9852e78c8806c070bd0c", "language": "js", "gb": 2.09, "published_none_usd": 0.42},
+ {"id": "agentscope-ai__agentscope-java-2260", "image": "starryzhang/sweb.eval.x86_64.agentscope-ai_1776_agentscope-java-2260@sha256:e55bcc648c093cbfc3f438fc1f9616e3216d0f7e5e56ce83b98e7a7d416f0826", "language": "java", "gb": 2.1, "published_none_usd": 0.289, "run": false},
+ {"id": "floci-io__floci-1837", "image": "starryzhang/sweb.eval.x86_64.floci-io_1776_floci-1837@sha256:681b6fe2734120fae19185328510f5a990294d186c8400ab5933806da6d2e0f5", "language": "java", "gb": 0.87, "published_none_usd": 0.293, "run": false},
+ {"id": "c-ares__c-ares-1197", "image": "starryzhang/sweb.eval.x86_64.c-ares_1776_c-ares-1197@sha256:f3a26285a6a1e7fd4b369cc250acf958481f63e1b454b3a154f264688b1a5768", "language": "c", "gb": 0.76, "published_none_usd": 0.198},
+ {"id": "SubtitleEdit__subtitleedit-12151", "image": "starryzhang/sweb.eval.x86_64.subtitleedit_1776_subtitleedit-12151@sha256:43ae652785e52a12352aacb673e0f1a1a54e52e90f0538b396a8e3c76a3b354c", "language": "csharp", "gb": 2.81, "published_none_usd": 0.787},
+ {"id": "h4ckf0r0day__obscura-413", "image": "starryzhang/sweb.eval.x86_64.h4ckf0r0day_1776_obscura-413@sha256:00f3f47eeaab49b55252f84f20210be0e2d1348885e4ca9d4771335287725247", "language": "rust", "gb": 3.31, "published_none_usd": 0.168, "run": false},
+ {"id": "rust-lang__rust-bindgen-3390", "image": "starryzhang/sweb.eval.x86_64.rust-lang_1776_rust-bindgen-3390@sha256:e7c4c8f2a8612d1cffa95e431a0bba11f1cc57ece306738bb15a72c395703c0f", "language": "rust", "gb": 3.5, "published_none_usd": 0.209, "run": false},
+ {"id": "naudio__NAudio-1372", "image": "starryzhang/sweb.eval.x86_64.naudio_1776_naudio-1372@sha256:60782f2981ac4a48eaee610d98f64ae93ac2650636d9dacc13cdf1641e7d7d8c", "language": "csharp", "gb": 0.69, "published_none_usd": 0.233},
+ {"id": "riok__mapperly-2339", "image": "starryzhang/sweb.eval.x86_64.riok_1776_mapperly-2339@sha256:6cfd520d1bac8387200b69da50700abd7dcfdd6761f6494152195d4ce08560f1", "language": "csharp", "gb": 1.01, "published_none_usd": 0.514}
+]

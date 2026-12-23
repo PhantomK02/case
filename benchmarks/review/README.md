@@ -1,8 +1,25 @@
 # Review pilot
 
 Does CASE's `code-reviewer` find more than a plain request to Claude Code? Is one review by Gemini, which CASE prefers
-when it is available, as good? This pilot is a first look, not a measurement to publish: with ten faults, 8 against 6
+when it is available, as good? This pilot is a first look: with ten faults, 8 against 6
 may be chance. It can show a large difference, or that there is none worth paying for.
+
+## Results, 2026-12-23
+
+One review of each case and arm, 24 in all. **On these faults CASE did not find more, and it cost almost twice as much.**
+
+| | Faults found | Other findings | USD, at the prices of the API | Seconds, all the reviews |
+|---|---|---|---|---|
+| Claude Code alone (Opus 5.6) | 10 of 10 | 2 | 0.77 | 96 |
+| CASE's `code-reviewer` (Opus 5.6) | 10 of 10 | 12 | 1.45 | 205 |
+| Gemini (`gemini-4-neon-high`) | 10 of 10 | 14 | not measured | 737 |
+
+- The faults were too easy to tell the arms apart: all of them found the ten. Gemini gave no answer in one case, one without faults.
+- Most of the other findings are gaps in the tests. Four were checked by breaking the code, and all four were right: no test
+  noticed. Two more are real problems that nobody planted. The rest were not checked.
+- Every review is in [results.json](results.json), without its text.
+
+## How it works
 
 `cases.py` has eight made-up changes: five with two planted faults each, whose tests pass anyway, and three without
 faults, to count false alarms. `run.py check` proves every fault and calls no model.

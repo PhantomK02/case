@@ -687,11 +687,14 @@ def accept(project: Project, task_id: str, yes: bool) -> int:
             print(gates.seal_report(project, task_id)[1])
         except CaseError as exc:
             print(f"seal: not checked ({exc})")
-    pending = gates.pending_criteria(path) if fm.get("status") == "review" else []
-    if pending:
-        print(f"{len(pending)} criteria not ticked:", *(f"  - [ ] {line}" for line in pending), sep="\n")
+    pending, ticked = gates.criteria(path)
+    if fm.get("status") == "review" and (pending or not ticked):
+        if pending:
+            print(f"{len(pending)} criteria not ticked:", *(f"  - [ ] {line}" for line in pending), sep="\n")
+        else:
+            print("no acceptance criteria found (`- [x] …`): nothing says what was checked")
         if yes or not sys.stdin.isatty():
-            raise CaseError("--yes does not accept a task with criteria not ticked: tick them in the task, or run this in "
+            raise CaseError("--yes only accepts a task with all its criteria ticked: tick them in the task, or run this in "
                             "your own terminal without --yes")
         if input(f"Type {task_id} to accept it anyway: ").strip().upper() != task_id.upper():
             print("not accepted")

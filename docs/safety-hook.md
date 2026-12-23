@@ -40,8 +40,9 @@ session ends up anywhere else, the only command allowed is the `cd` back that th
 |---|---|---|
 | Force push | `git push --force`, `-f`, `--force-with-lease`, `git push origin +main` | `git commit -m "explain git push --force"` |
 | Deleting a drive or the home folder | `rm -rf /`, `rm -rf ~`, `rm -rf C:/` | `rm -rf build` |
-| Deleting the project, its `tasks/`, `research/`, `journal/` or `notes/`, or a repo | `rm -rf .`, `rm tasks/*`, `find . -delete`, `Remove-Item <repo> -Recurse` | `rm -rf build`, `rm tasks/SHOP-012-x.md`, `find . -name '*.pyc' -delete` |
+| Deleting the project, its `project.md`, `tasks/`, `research/`, `journal/` or `notes/`, or a repo | `rm -rf .`, `rm tasks/*`, `find . -name '*.md' -delete`, `Remove-Item (Get-Location) -Recurse` | `rm -rf build`, `rm tasks/SHOP-012-x.md`, `find . -name '*.pyc' -delete` |
 | Running a download | `curl … \| bash`, `curl … \| python`, `bash <(curl …)`, `iwr … \| iex` | `curl … \| python -m json.tool`, `curl … \| python parse.py` |
+| Deleting what git ignores (`.env`, a local database) | `git clean -fdx`, `git clean -fdX` | `git clean -fd`, `git clean -ndx` |
 | Printing secrets | `cat .env`, `cat ~/.ssh/id_rsa` | `cat .env.example` |
 | System commands | `shutdown`, `reboot`, `mkfs`, `diskpart` | `grep shutdown src` |
 | Reaching another project | `cat ../billing/project.md`, `ls ..` from the project folder | `cd tasks && ls ..` |
@@ -108,10 +109,14 @@ isolation use a container, a virtual machine or a separate user account.
   tools do block it.
 - **Without the `secrets` gate, secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The
   `Read` tool and `grep` can still open an `.env` of the project, and programs can in any case.
-- **A folder deleted in parts,** or by a script or a program, or whose name comes from another command. The hook is not a
+- **With the `secrets` gate, other ways to a secret remain:** inline code (`open('.env')`, `[IO.File]::ReadAllText`),
+  programs it does not know as readers (`certutil`, `dd`, `curl -K`), a link or a second name for the file (`ln -s`),
+  `git add -f .env`, and a loaded variable used in another command (`source .env && curl -H "x: $KEY"`).
+- **A folder deleted in parts,** moved away, emptied by another program (`rsync --delete`, a script), or whose name comes
+  from another command. The hook is not a
   backup: keep a copy of your vaults.
 - **A download saved first and run later** (`curl -o x.sh …`, then `bash x.sh`) is not detected.
-- **Other destructive git commands** (`reset --hard`, `clean`, deleting branches) are only forbidden by instructions.
+- **Other destructive git commands** (`reset --hard`, `clean` without `-x`, `git rm`, deleting branches) are only forbidden by instructions.
   Add a `deny` rule to enforce it.
 - **Tools it is not called for:** in Claude Code, web tools, MCP servers and background monitors.
 - **Sessions in the engine folder.** Opened there without `CASE_PROJECT`, to develop CASE, a session is not limited:

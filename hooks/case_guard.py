@@ -13,6 +13,7 @@ It is a guard rail, not a sandbox: a shell command can still reach paths it does
 
 from __future__ import annotations
 
+import fnmatch
 import glob
 import json
 import os
@@ -37,12 +38,15 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 
 DOWNLOADED = "running a script downloaded from the internet (to read a download as data, use `python -c` or a script file)"
 SYSTEM = "system-level command"
+IGNORED = ("`git clean` with -x or -X also deletes what git ignores, such as `.env` or a local database, and nothing brings it "
+           "back. Look with `git clean -ndx` and delete by name what is left over, or ask the user to run it")
 PIPED_DOWNLOAD = r"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|]*\|\s*(sh|bash|zsh|iex|invoke-expression|python)\b"
 ALWAYS = [
     (r"\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$home|[a-z]:/?)(\s|$)", "deleting a whole drive or home folder"),
     (r"\bgit\b[^|;&]*?\bpush\b[^|;&]*\s(--force\b|-[a-z]*f[a-z]*\b|--force-with-lease\b|\+\S)", "force push"),
     (PIPED_DOWNLOAD, DOWNLOADED),
     (r"\b(iex|invoke-expression)\b[^\n]*(\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)\b|downloadstring)", DOWNLOADED),
+    (r"\bgit(\s+-\S+(\s+[^\s-]\S*)?)*\s+clean\b(?![^\n|;&]*\s(-[a-df-z]*n|--dry-run))[^\n|;&]*\s-[a-df-z]*x", IGNORED),
     (r"\b(mkfs|format\s+[a-z]:|diskpart|shutdown|reboot)\b", SYSTEM),
     (r"(^|[\s;|&])(cat|type|get-content|gc)\s+[^\n]*(\.env\b(?!\.(example|sample|template|dist)\b)|id_rsa|\.ssh/|credentials)", "reading secrets"),
 ]
@@ -89,7 +93,9 @@ SENDS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
 # Folders of the project that are never deleted whole: nothing else keeps a copy of them.
 KNOWLEDGE = ("tasks", "research", "journal", "notes")
 DELETES = {"rm", "del", "erase", "rmdir", "rd", "remove-item"}
-LISTS = {"ls", "dir", "gci", "get-childitem"}
+LISTS = {"ls", "dir", "gci", "get-childitem", "gi", "get-item"}
+# PowerShell's ways to say "this folder", which mean the same as `$PWD`.
+HERE = re.compile(r"\$?\(\s*(?:get-location|gl|pwd|\$pwd)\s*\)(?:\.(?:provider)?path\b)?|\$pwd\.(?:provider)?path\b", re.I)
 RUNS_ANOTHER = {"xargs", "timeout", "nice", "ionice", "stdbuf", "cmd"}
 FIND_RUN = {"-exec", "-execdir", "-ok", "-okdir"}
 FIND_ALL = FIND_RUN | {"-type", "-mindepth", "-maxdepth", "-depth", "-delete", "-print", "-print0"}  # none chooses by name
@@ -190,6 +196,28 @@ def braces(text: str) -> list[str]:
     """`{a,b}/c` as the shell expands it: `a/c` and `b/c`."""
     m = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", text)
     return [w for part in m.group(1).split(",") for w in braces(text[:m.start()] + part + text[m.end():])] if m else [text]
+
+
+def wildcards(token: str, at: Path, hidden: bool) -> list[Path]:
+    """The files a word may name, with its braces and wildcards expanded as the shell would. PowerShell's `*` also takes
+    the names that start with a dot (`hidden`)."""
+    found = []
+    for name in braces(token):
+        path = resolve(name, at)
+        there = [Path(p) for p in glob.iglob(str(path), include_hidden=hidden)] if re.search(r"[*?\[]", name) else []
+        found += there or [path]
+    return found
+
+
+def name_tests(args: list[str]) -> list[tuple[bool, str, str]]:
+    """The tests of `find` that choose by name: (denied, `name` or `path`, pattern)."""
+    found = []
+    for i, a in enumerate(args[:-1]):
+        if a in FIND_RUN:
+            break
+        if m := re.fullmatch(r"-i?(name|path|wholename)", a):
+            found.append((args[i - 1] in ("!", "-not") if i else False, "name" if m.group(1) == "name" else "path", args[i + 1]))
+    return found
 
 
 def without_excluded(words: list) -> list:
@@ -396,7 +424,7 @@ def main() -> None:
         """What no command deletes whole: a folder that holds the settings, the knowledge base or a repo."""
         keep = [*protected, home_dir]
         if project:
-            keep += [*(project.dir / name for name in KNOWLEDGE), *repos, *(r / ".git" for r in repos)]
+            keep += [project.dir / "project.md", *(project.dir / name for name in KNOWLEDGE), *repos, *(r / ".git" for r in repos)]
         return any(is_within(k, path) for k in keep)
 
     def refuse_delete(token: str, at: Path) -> None:
@@ -414,6 +442,33 @@ def main() -> None:
             if any(is_precious(p) for p in gone):
                 block(f"it would delete {token}, which holds the project's knowledge base, its settings or a whole repo. "
                       "Name the files to delete, or ask the user to do it")
+
+    def refuse_by_name(start: str, at: Path, tests: list, either: bool, kind: str = "") -> None:
+        """`find . -name '*.md' -delete`: nothing says so, but it takes the whole knowledge base. `tests` as in
+        `name_tests`; `either`, whether one of them is enough; `kind`, only files (f) or folders (d)."""
+        root = resolve(start, at)
+        if not project or not tests:
+            return
+
+        def taken(path: Path) -> bool:
+            if not is_within(path, root) or kind and path.exists() and kind != ("d" if path.is_dir() else "f"):
+                return False
+            tail = path.relative_to(root).as_posix()
+            shown = start.replace("\\", "/").rstrip("/") + ("" if tail == "." else f"/{tail}")
+            results = [denied != fnmatch.fnmatchcase((path.name if what == "name" else shown).lower(), pattern.lower())
+                       for denied, what, pattern in tests]
+            return any(results) if either else all(results)
+
+        folders = [project.dir / name for name in KNOWLEDGE]
+        keep = [*protected, project.dir / "project.md", *folders, *(p for r in repos for p in (r, r / ".git"))]
+        lost = next((p for p in keep if p.exists() and taken(p)), None)
+        for folder in folders if lost is None else []:
+            there = [p for p in folder.iterdir() if not p.name.startswith(".")] if folder.is_dir() else []
+            if len(there) > 1 and all(taken(p) for p in there):
+                lost = folder
+        if lost:
+            block(f"it would delete {lost.name}, which is part of the project's knowledge base, its settings or a whole repo. "
+                  "Name the files to delete, or ask the user to do it")
 
     def names(cmd: str, path: Path) -> bool:
         return re.search(re.escape(norm(path).rstrip("/")) + r"(?=$|[/\s\"';|&)])", cmd) is not None
@@ -534,6 +589,10 @@ def main() -> None:
             if (downloads or pattern != PIPED_DOWNLOAD) and re.search(pattern, norm(text), re.I):
                 block(reason)
 
+    def refuse_secrets(token: str, at: Path) -> None:
+        for path in wildcards(token, at, hidden=tool == "PowerShell"):
+            refuse_secret(path)
+
     def read_shell(command: str, commands: list, start: Path) -> None:
         """Check a command that could be read. `start` is the folder it runs in."""
         every = sh.flatten(commands)
@@ -611,7 +670,7 @@ def main() -> None:
                     variables[m.group(1)] = expand(m.group(2), variables)
                 else:
                     break
-            seen.append((c, folder, dict(variables)))
+            seen.append((c, folder, {"PWD": folder.as_posix(), "pwd": folder.as_posix(), **variables}))
             h = sh.head(c)
             if h < len(c.words) and c.words[h].text.lower() in ("cd", "chdir", "pushd", "set-location", "sl"):
                 target = next((w.text for w in c.words[h + 1:] if not w.text.startswith("-")), "~")
@@ -673,10 +732,10 @@ def main() -> None:
                     if not target.exists() or target.is_file() and keeps:
                         shown = [w for w in shown if w is not shown[into]]
             for token in paths([*shown, *c.inputs], values):
-                refuse_secret(resolve(token, at))
+                refuse_secrets(token, at)
             if SENDS & programs:
                 for token in sent_files([expand(w.text, values) for w in c.words]):
-                    refuse_secret(resolve(token, at))
+                    refuse_secrets(token, at)
         if loads and any(prints_variables(c) for c, *_ in seen):
             block(f"this command loads {loads} and prints variables, so it would show secrets. Load it and run the "
                   "program, without printing anything")
@@ -705,29 +764,52 @@ def main() -> None:
             chosen = any(a.startswith("-") and a not in FIND_ALL and args[i + 1:i + 2] != ["*"] for i, a in enumerate(args[:end]))
             return [] if chosen else args[:n] or ["."]
 
+        def find_deletes(args: list[str], folder: Path) -> None:
+            for start in whole(args):
+                refuse_delete(start, folder)
+            starts = args[:next((i for i, a in enumerate(args) if a.startswith("-") or a in ("(", "!")), len(args))]
+            kind = args[args.index("-type") + 1:][:1] if "-type" in args else []
+            for start in starts or ["."]:
+                refuse_by_name(start, folder, name_tests(args), bool({"-o", "-or"} & set(args)), "".join(kind))
+
+        def only_names(args: list[str]) -> list[str]:
+            """PowerShell's -Include and -Filter: the names it is limited to."""
+            found, inside = [], False
+            for a in args:
+                if a.startswith("-"):
+                    inside = bool(re.match(r"^-(inc|fil(t|$))", a.lower()))
+                    a = a.partition(":")[2]
+                found += [n.strip("\"' ") for n in a.split(",") if n.strip("\"' ")] if inside else []
+            return found
+
+        def refuse_chosen(args: list[str], chosen: list[str], folder: Path) -> None:
+            start = next((a for i, a in enumerate(args) if not a.startswith("-") and a not in chosen
+                          and not re.match(r"^-(inc|fil(t|$)|exc)", args[i - 1].lower() if i else "")), ".")
+            start = re.sub(r"(^|[/\\])\*$", "", start) or "."
+            refuse_by_name(start, folder, [(False, "name", n) for n in chosen], True)
+
         before, loops = None, {}
         for c, at, values in seen:
-            here = {**values, "PWD": str(at), "pwd": str(at)}
             h = sh.head(c)
             program = sh.base(c.words[h].text) if h < len(c.words) else ""
-            args = [expand(w.text, here) for w in c.words[h + 1:]]
+            args = [expand(w.text, values) for w in c.words[h + 1:]]
             piped, before = before if before and before[0] == c.pipeline else None, (c.pipeline, at, program, args)
             if program == "for" and args[1:2] == ["in"]:
                 loops[args[0]] = args[2:]
             if program == "find":
                 if "-delete" in args or any(a in FIND_RUN and sh.base(b) in DELETES for a, b in zip(args, args[1:])):
-                    for start in whole(args):
-                        refuse_delete(start, at)
+                    find_deletes(args, at)
                 continue
             words = [w for w in c.words if w.kind == "path" or program == "cmd"]
             texts = [sh.base(w.text) for w in words]
             verb = next((i for i, t in enumerate(texts) if t in DELETES), None)
             if verb is None or program not in DELETES | RUNS_ANOTHER:
                 continue
-            if any(re.match(r"^-(include|filter)\b", t) for t in texts):  # PowerShell: only the names that match
+            if chosen := only_names(args):
+                refuse_chosen(args, chosen, at)
                 continue
             targets = [w for w in words[verb + 1:] if not w.text.startswith("-")]
-            tokens = paths([w for w in targets if not w.subs], here)
+            tokens = paths([w for w in targets if not w.subs], values)
             tokens += [w.text.replace("$()", at.as_posix()) for w in targets  # the reader leaves `$()` where `$(pwd)` was
                        if [[x.text for x in s.words] for s in w.subs] == [["pwd"]]]
             for token in tokens:
@@ -737,9 +819,12 @@ def main() -> None:
             if piped and not targets:  # `ls | xargs rm -rf`, `Get-ChildItem | Remove-Item`
                 _, folder, lister, given = piped
                 if lister == "find":
-                    for start in whole(given):
-                        refuse_delete(start, folder)
-                elif lister in LISTS and not any(re.match(r"^-(include|filter)\b", a.lower()) for a in given):
+                    find_deletes(given, folder)
+                elif lister in ("get-location", "gl", "pwd"):
+                    refuse_delete(".", folder)
+                elif lister in LISTS and (chosen := only_names(given)):
+                    refuse_chosen(given, chosen, folder)
+                elif lister in LISTS:
                     for token in [a for a in given if not a.startswith("-")] or ["."]:
                         refuse_delete(token if re.search(r"[*?\[]", token) else token.rstrip("/\\") + "/*", folder)
 
@@ -952,6 +1037,8 @@ def main() -> None:
         asked = data.get("file_path") or data.get("notebook_path") or data.get("path")
         check_path(asked, read_roots, "reading")
         if "secrets" in gates_on and tool != "Glob":  # Glob only gives names
+            if any(n.startswith(".") and fnmatch.fnmatchcase(".env", n) for n in braces(re.split(r"[/\\]", str(data.get("glob") or ""))[-1])):
+                refuse_secret(Path(".env"))
             for raw in (asked, data.get("glob")):
                 if raw and not str(raw).startswith("!"):
                     refuse_secret(resolve(str(raw), cwd))
@@ -969,17 +1056,19 @@ def main() -> None:
         if raw and "done" in gates_on and is_task(resolve(raw, cwd)):
             check_task_edit(resolve(raw, cwd))
     elif tool in SHELL_TOOLS:
-        cmd = norm(data.get("command", ""))
         if readonly:  # no allowlist makes a shell read-only: read-only sessions get no shell at all
             block(READONLY_REASON)
         try:
-            commands = sh.read(data.get("command", ""), powershell=tool == "PowerShell")
+            command = str(data.get("command", ""))
+            if tool == "PowerShell":
+                command = HERE.sub("$PWD", HERE.sub("$PWD", command))
+            commands = sh.read(command, powershell=tool == "PowerShell")
         except (sh.ShellError, RecursionError):
             commands = None
         if commands is None:
-            strict_shell(data.get("command", ""))
+            strict_shell(command)
         else:
-            read_shell(data.get("command", ""), commands, cwd)
+            read_shell(command, commands, cwd)
     sys.exit(0)
 
 

@@ -337,10 +337,13 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
 
 # --- acceptance --------------------------------------------------------------------------------------
 
-def pending_criteria(path: Path) -> list[str]:
-    """The boxes of a task that are not ticked, leaving out examples inside code blocks."""
+def criteria(path: Path) -> tuple[list[str], int]:
+    """The boxes of a task that are not ticked, and how many are, leaving out examples inside code blocks.
+    `1. [ ] x` and `- [] x` count too: whoever wrote them meant a box."""
     text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1", "", path.read_text(encoding="utf-8-sig"))
-    return [m.strip() for m in re.findall(r"(?m)^\s*[-*+] \[ \][ \t]+(\S.*)$", text)]
+    boxes = re.findall(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*\[([ \txX]*)\](?!\()[ \t]*(\S.*)$", text)
+    pending = [line.strip() for mark, line in boxes if not mark.strip()]
+    return pending, len(boxes) - len(pending)
 
 
 def set_done(project: Project, task_id: str) -> Path:

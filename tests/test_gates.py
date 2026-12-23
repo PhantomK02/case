@@ -255,6 +255,8 @@ def test_records_are_only_written_by_case(shop, guard):
 def test_accept(shop, capsys, monkeypatch):
     task = shop["dir"] / TASK
     task.write_bytes(task.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    with open(task, "ab") as f:
+        f.write(b"\r\n- [x] it retries\r\n")
     args = ["accept", "--project", "billing", "--task", "BIL-020"]
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
     assert case.main(args) == 2 and b"status: review\r\n" in task.read_bytes()
@@ -281,6 +283,29 @@ def test_accept_shows_what_is_not_ticked(shop, capsys, monkeypatch):
     assert case.main(args) == 1 and "status: review\n" in task.read_text(encoding="utf-8")
     monkeypatch.setattr("builtins.input", lambda _: "bil-020")
     assert case.main(args) == 0 and "status: done\n" in task.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("body,says", [
+    ("", "no acceptance criteria found"), ("- [ ]\n", "no acceptance criteria found"), ("- it retries\n", "no acceptance criteria found"),
+    ("```\n- [x] an example\n```\n", "no acceptance criteria found"), ("- [x](notes/a.md) a link\n", "no acceptance criteria found"),
+    ("1. [ ] it retries\n", "1 criteria not ticked"), ("- [] it retries\n", "1 criteria not ticked"),
+    ("- [x] one\n2) [ ] it retries\n", "1 criteria not ticked"), ("- [x] one\n* []it retries\n", "1 criteria not ticked"),
+])
+def test_accept_asks_when_nothing_says_the_criteria_are_met(shop, capsys, monkeypatch, body, says):
+    task = shop["dir"] / TASK
+    task.write_text(task.read_text(encoding="utf-8") + "\n" + body, encoding="utf-8")
+    args = ["accept", "--project", "billing", "--task", "BIL-020"]
+    assert case.main([*args, "--yes"]) == 2 and says in capsys.readouterr().out
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "BIL-020")
+    assert case.main(args) == 0 and "status: done\n" in task.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("body", ["- [x] one\n", "1. [x] one\n2. [X] two\n", "- [x] one\n- [ ]\n"])
+def test_accept_with_every_criterion_ticked(shop, body):
+    task = shop["dir"] / TASK
+    task.write_text(task.read_text(encoding="utf-8") + "\n" + body, encoding="utf-8")
+    assert case.main(["accept", "--project", "billing", "--task", "BIL-020", "--yes"]) == 0
 
 
 def test_status_json_does_not_change(shop, capsys):

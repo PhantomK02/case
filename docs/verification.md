@@ -102,8 +102,8 @@ python scripts/case.py accept --project shop --task SHOP-012
 ```
 
 It shows the task, its seal and the acceptance criteria that are not ticked, asks, and moves the task from `review` to `done` in its file and in the table of
-`project.md`. With criteria not ticked you have to type the task's ID to accept it anyway, and `--yes`, which is for
-scripts, refuses. The safety hook does not let an agent run it. You can also edit the file yourself.
+`project.md`. With criteria not ticked, or with none written as a box (`- [x] …`), you have to type the task's ID to accept
+it anyway, and `--yes`, which is for scripts, refuses. The safety hook does not let an agent run it. You can also edit the file yourself.
 
 ## Ready and preflight
 

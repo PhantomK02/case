@@ -114,7 +114,12 @@ technical spec, how to verify it, `repo` and `branch`. For code, delegate the br
 
 Typical code flow: task → user reviews the spec → `git-manager` creates the branch → `developer` → `code-reviewer` → PM moves the task to
 `review` with the evidence → `git-manager` → journal entry and checks. If the review requests changes, the
-blockers go back to `developer` once; if they remain after that, show them to the user.
+blockers go back to `developer` once, together with the `should fix` findings that are in scope; if blockers remain
+after that, show them to the user.
+
+An approved change with `should fix` findings is not corrected on your own: any edit expires the approval and costs a
+whole new review. Seal it, list the findings to the user and let them choose: leave them, note them in a task, or fix
+them all at once, followed by one review.
 
 Review the change **from the other model family when you can**, so that the reviewer does not share the author's
 blind spots:

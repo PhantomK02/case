@@ -105,6 +105,19 @@ It shows the task, its seal and the acceptance criteria that are not ticked, ask
 `project.md`. With criteria not ticked, or with none written as a box (`- [x] …`), you have to type the task's ID to accept
 it anyway, and `--yes`, which is for scripts, refuses. The safety hook does not let an agent run it. You can also edit the file yourself.
 
+Before it asks, it says how big the change is and, after `look:`, what nobody has checked. It uses no model and gives no
+verdict: it does not replace reading the change.
+
+```text
+'shop': 3 file(s), +48 -6 lines
+  src/client.py  +31 -4
+  look: code changed and no test did
+  look: nobody has checked whether the tests notice a mistake in this code: case.py sabotage --project shop --task SHOP-012
+the whole change: git -C "C:/repos/shop" diff 4f1c2ab9d0e7
+```
+
+`sabotage` keeps its last result for this, tied to the exact code. "No test did" only looks at file names.
+
 ## Ready and preflight
 
 Two checks around the work of `developer`. Both only read, and use no model.

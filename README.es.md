@@ -4,12 +4,14 @@
 
 *[Read in English](README.md)*
 
-**Un equipo de agentes de programación para Claude Code que mantiene separados tus proyectos.**
+**Mantén separados tus proyectos y decide tú qué se da por bueno.**
 
-Si llevas varios proyectos o clientes con un agente de IA, hay dos cosas que acaban fallando: una sesión lee o cambia
-ficheros del proyecto que no es, y lo que se decidió la semana pasada se pierde con la conversación. CASE da a cada
-proyecto su carpeta, un hook que comprueba cada llamada a ficheros o al shell contra esa carpeta, y nueve agentes que
-dejan su trabajo en ficheros Markdown que puedes leer, buscar y editar.
+CASE añade a Claude Code lo que un prompt no puede garantizar. Un hook comprueba las llamadas a ficheros y al shell
+contra el proyecto en el que estás. Una revisión vale para una versión exacta del código y caduca cuando cambia. Y solo
+tú das una tarea por terminada.
+
+Detrás hay un solo asistente con nueve especialidades, de la planificación a la revisión, que deja su trabajo en ficheros
+Markdown que puedes leer, buscar y editar.
 
 - **Una sesión, un proyecto.** Las herramientas de ficheros no pueden abrir otro proyecto, y los comandos que
   intentan llegar a otro se bloquean.

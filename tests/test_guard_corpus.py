@@ -172,3 +172,20 @@ def test_tmp_is_the_temporary_folder_only_in_git_bash(guard):
     assert guard("PowerShell", "'x' > /tmp/x.txt")                                 # there it is C:/tmp
     assert guard("Bash", "cat /tmp/case-gemini/payroll/brief.md")                  # another project's
     assert guard("Bash", "echo x > /tmp/../x.txt")
+
+
+# --- settings and rules -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", "CLAUDE.local.md", "GEMINI.local.md"])
+def test_instructions_for_later_sessions_are_the_users(world, guard, name):
+    path = str(world["billing"] / name)
+    assert "only the user changes them" in guard("Write", {"file_path": path, "content": "x"})
+    assert guard("Write", {"file_path": str(world["billing_repo"] / name), "content": "x"}) is None
+
+
+def test_a_rule_says_what_to_do_instead(world, guard):
+    assert guard("Bash", "git push").strip().endswith("No push except for PRO deploys")
+    toml = world["billing"] / "project.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + 'hint = "leave the commit local"\n', encoding="utf-8")
+    assert "Instead: leave the commit local" in guard("Bash", "git push")
+    assert "Instead: leave the commit local" in guard("Bash", "git push 'x")

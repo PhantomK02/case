@@ -106,7 +106,7 @@ USER_ONLY = re.compile(CASE + r"(init|trust|evaluate|history\b[^\n;|&]*\s[\"']?-
 HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
 CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
 DONE_LINE = re.compile(r"(?im)^\s*status:\s*[\"']?done\b")
-SETTINGS_NAMES = {".claude", ".agents", "claude.md", "gemini.md", "project.toml"}
+SETTINGS_NAMES = {".claude", ".agents", "claude.md", "claude.local.md", "gemini.md", "gemini.local.md", "project.toml"}
 # Inline code (python -c, a heredoc): the words that may be paths, calls that list a folder, and calls that write.
 CODE_WORD = re.compile(r"[^\s\"'`;|&<>()=,\[\]{}]+")
 CODE_ROOT = re.compile(r"(walk|listdir|scandir|glob|iterdir|readdir(sync)?|chdir|path|rmtree)\s*\(\s*r?[\"'](/|\\\\)[\"']", re.I)
@@ -120,7 +120,7 @@ SCRIPT_FILE = re.compile(r"\.(py|js|mjs|cjs|ts|rb|php)$", re.I)
 CODE_SYSTEM = re.compile(r"[\"']\s*(sudo\s+)?(mkfs|diskpart|shutdown|reboot)\b", re.I)
 
 
-PROTECTED_REASON = (".case/ is written only by case.py; project.toml, CLAUDE.md, GEMINI.md, .claude/ and .agents/ are the project's settings and only "
+PROTECTED_REASON = (".case/ is written only by case.py; project.toml, CLAUDE.md, GEMINI.md, their .local.md, .claude/ and .agents/ are the project's settings and only "
                     "the user changes them. Show the user the exact change instead (for project.toml, the TOML to add).")
 ACCEPT_REASON = ("only the user accepts a task: ask them to run `case.py accept --task <ID>` in their own terminal, or "
                  "to edit the file. Leave it in `review`")
@@ -337,7 +337,7 @@ def main() -> None:
         write_roots = [hub, temp, claude_memory_dir(hub), *shared_write]
         read_roots = [*write_roots, ENGINE, *[v.path for v in vaults], *shared_read]
         foreign = []
-        protected = [hub / ".claude", hub / ".agents", hub / "CLAUDE.md"]
+        protected = [hub / ".claude", hub / ".agents", hub / "CLAUDE.md", hub / "CLAUDE.local.md"]
     else:
         slug = os.environ.get("CASE_PROJECT", "").strip()
         if not slug:  # fall back to the workspace the session runs in
@@ -371,7 +371,7 @@ def main() -> None:
         # The project's settings are the user's: an agent that could edit them could remove this hook or plant
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
-                     project.dir / "GEMINI.md", project.dir / "project.toml", project.dir / ".case"]
+                     project.dir / "CLAUDE.local.md", project.dir / "GEMINI.md", project.dir / "GEMINI.local.md", project.dir / "project.toml", project.dir / ".case"]
     foreign += [v.history for v in vaults if v.history]  # old versions of every project of the vault
     reviewer = str(req.get("agent_type") or "") if project else ""
     if reviewer not in REVIEWERS:
@@ -524,7 +524,7 @@ def main() -> None:
                 token = token.strip("\"'")
                 if token and is_protected(resolve(token, cwd)):
                     block(PROTECTED_REASON)
-            if re.search(r"(^|[\s/\"'])(\.claude|\.agents|claude\.md|gemini\.md|project\.toml)([\s/\"';|&)]|$)", cmd):
+            if re.search(r"(^|[\s/\"'])(\.claude|\.agents|(claude|gemini)(\.local)?\.md|project\.toml)([\s/\"';|&)]|$)", cmd):
                 block(PROTECTED_REASON)
         for pattern, reason in ALWAYS:
             if re.search(pattern, cmd, re.I):
@@ -532,7 +532,7 @@ def main() -> None:
         for rule in (project.rules if project else []):
             for pattern in rule.deny:
                 if re.search(pattern, cmd, re.I):
-                    block(f"project rule: {rule.text}")
+                    block(f"project rule: {rule.text}" + (f". Instead: {rule.hint}" if rule.hint else ""))
         for other in foreign:
             if names(cmd, other):
                 block(f"the command names another project or vault ({other.name}); stay inside {where}")
@@ -643,7 +643,7 @@ def main() -> None:
         for rule in (project.rules if project else []):
             for pattern in rule.deny:
                 if re.search(pattern, norm(kept), re.I) or re.search(pattern, norm(visible), re.I | re.M):
-                    block(f"project rule: {rule.text}")
+                    block(f"project rule: {rule.text}" + (f". Instead: {rule.hint}" if rule.hint else ""))
 
         # 2. Other projects: named anywhere in the text, or reached by any path-like word.
         cmd = norm(command)

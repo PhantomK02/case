@@ -4,12 +4,14 @@
 
 *[Leer en español](README.es.md)*
 
-**A team of coding agents for Claude Code that keeps your projects apart.**
+**Keep your projects apart, and approve what ships.**
 
-If you work on several projects or clients with an AI coding agent, two things go wrong: a session reads or changes
-files of the wrong project, and what was decided last week is lost with the conversation. CASE gives each project
-its own folder, a hook that checks each file and shell call against that folder, and nine agents that leave their
-work in plain Markdown files you can read, search and edit.
+CASE adds to Claude Code what a prompt cannot guarantee. A hook checks file and shell calls against the project you
+are in. A review is valid for one exact version of the code and expires when it changes. And only you accept a task as
+done.
+
+Behind it is one assistant with nine specialties, from planning to review, that leaves its work in Markdown files you can
+read, search and edit.
 
 - **One session, one project.** File tools cannot open another project; shell commands that reach for one are blocked.
 - **A written trail.** Tasks, research, reviews and a daily journal live in a local folder, not in a chat.

@@ -68,6 +68,7 @@ class Rule:
     text: str
     level: str
     deny: tuple[str, ...] = ()
+    hint: str = ""  # what to do instead, for the agent that hits the rule
 
 
 @dataclass
@@ -216,6 +217,8 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
             problems.append(f"rules[{i}] needs text")
         if rule.get("level", "info") not in RULE_LEVELS:
             problems.append(f"rules[{i}].level must be one of {', '.join(RULE_LEVELS)}")
+        if not isinstance(rule.get("hint", ""), str):
+            problems.append(f"rules[{i}].hint must be a string")
         for pattern in rule.get("deny", []):
             try:
                 re.compile(pattern)
@@ -259,7 +262,7 @@ def load_project(vault: Vault, folder: Path) -> Project:
                           raw.get("test_command", "").strip(), raw.get("base", "").strip(),
                           Eval(ev["command"].strip(), tuple(ev["paths"]), ev["min_score"], ev["max_usd"], ev.get("usd"))
                           if (ev := raw.get("eval")) else None))
-    rules = [Rule(r["text"], r.get("level", "info"), tuple(r.get("deny", []))) for r in data.get("rules", [])]
+    rules = [Rule(r["text"], r.get("level", "info"), tuple(r.get("deny", [])), r.get("hint", "").strip()) for r in data.get("rules", [])]
     return Project(
         slug=folder.name, name=data["name"].strip(), prefix=data["prefix"],
         state=data.get("state", "active"), git_provider=data.get("git_provider", "none"),

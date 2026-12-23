@@ -314,3 +314,70 @@ def test_status_json_does_not_change(shop, capsys):
     assert case.main(["status", "--json", "--project", "billing"]) == 0
     schema = json.loads((ENGINE / "schemas" / "status.schema.json").read_text(encoding="utf-8"))
     jsonschema.validate(json.loads(capsys.readouterr().out), schema)
+
+
+# --- what the user sees before accepting --------------------------------------------------------------
+
+def look(shop):
+    return "\n".join(gates.summary(shop["project"], "BIL-020"))
+
+
+def test_the_summary_shows_the_size_and_what_nobody_checked(shop):
+    text = look(shop)
+    assert "2 file(s), +2 -1 lines" in text and "app.py  +1 -1" in text and "new.py  +1 -0" in text
+    assert "look: code changed and no test did" in text and "case.py sabotage --project billing --task BIL-020" in text
+    write(shop["repo"] / "tests" / "test_new.py", "x = 1\n")
+    (shop["repo"] / "logo.png").write_bytes(b"\x89PNG\0\0")
+    text = look(shop)
+    assert "no test did" not in text and "logo.png  binary" in text
+
+
+def test_the_summary_after_the_commit_and_with_a_deleted_test(shop):
+    seal(shop)
+    git(shop["repo"], "add", "-A")
+    git(shop["repo"], "commit", "-q", "-m", "all")
+    git(shop["repo"], "checkout", "-q", "main")
+    git(shop["repo"], "merge", "-q", "feature/retry")
+    git(shop["repo"], "checkout", "-q", "feature/retry")
+    assert "2 file(s), +2 -1 lines" in look(shop)  # the seal remembers where the change started
+    write(shop["repo"] / "test_old.py", "x = 1\n")
+    git(shop["repo"], "add", "-A")
+    git(shop["repo"], "commit", "-q", "-m", "old")
+    gates.seal_path(shop["project"], "BIL-020").unlink()
+    git(shop["repo"], "branch", "-f", "main")
+    (shop["repo"] / "test_old.py").unlink()
+    assert "tests deleted: test_old.py" in look(shop)
+
+
+def test_sabotage_is_kept_for_that_code_only(shop, capsys):
+    code = case.main(["sabotage", "--project", "billing", "--task", "BIL-020", "--seconds", "40"])
+    report = capsys.readouterr().out.strip().splitlines()[0]
+    assert code == 1 and "sabotage: " + report in look(shop) and "nobody has checked" not in look(shop)
+    write(shop["repo"] / "app.py", "A = 7\n")
+    assert "nobody has checked" in look(shop) and report not in look(shop)
+    gates._sabotage_file(shop["project"], "BIL-020").write_text("[]", encoding="utf-8")
+    assert "nobody has checked" in look(shop)
+
+
+def test_accept_prints_the_summary_before_asking(shop, capsys, monkeypatch):
+    args = ["accept", "--project", "billing", "--task", "BIL-020"]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    assert case.main(args) == 1
+    out = capsys.readouterr().out
+    assert out.index("seal: none") < out.index("2 file(s)") < out.index("not accepted") and "the whole change: git -C" in out
+
+
+def test_the_summary_leaves_out_tasks_without_code(shop):
+    task = shop["dir"] / TASK
+    task.write_text(task.read_text(encoding="utf-8").replace("branch: feature/retry", "branch: other"), encoding="utf-8")
+    assert gates.summary(shop["project"], "BIL-020") == []
+
+
+@pytest.mark.parametrize("path,test", [
+    ("tests/a.py", True), ("src/test_a.py", True), ("a_test.go", True), ("web/a.spec.ts", True), ("src/ATest.java", True),
+    ("src/__tests__/a.js", True), ("conftest.py", True), ("src/latest.py", False), ("contest.py", False), ("src/testimony.py", False),
+    ("specification/a.py", False),
+])
+def test_what_counts_as_a_test(path, test):
+    assert bool(gates.TEST_NAME.search(path)) is test

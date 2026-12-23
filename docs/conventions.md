@@ -96,6 +96,7 @@ base = "develop"                      # optional: the branch the work starts fro
 text = "No push except for production deploys"
 level = "block"                     # info | warn | block
 deny = ['\bgit\b[^|;&]*\bpush\b']   # regexes the hook refuses in shell commands
+hint = "leave the commit local and tell the user"   # optional: what the agent is told to do instead
 
 [gates]                             # optional, off by default: see docs/verification.md
 seal = true                         # git commit needs a valid review seal

@@ -352,7 +352,7 @@ def claude_md_for(project: Project) -> str:
 def project_body(project: Project) -> str:
     """The project part of a workspace's rules file, the same for every host."""
     repos = "\n".join(f"- `{r.name}`: `{r.path}`" for r in project.repos) or "- (none)"
-    rules = "\n".join([f"- [{r.level}] {r.text}" for r in project.rules]
+    rules = "\n".join([f"- [{r.level}] {r.text}" + (f" Instead: {r.hint}" if r.hint else "") for r in project.rules]
                       + [f"- [gate] {GATES[g]}" for g in sorted(project.gates)]) or "- (none)"
     return f"""This session works on project `{project.slug}` only (vault `{project.vault.id}`). Its knowledge base is
 this folder: `project.md`, `tasks/`, `research/` and `journal/`. A safety hook blocks reading or writing
@@ -522,7 +522,7 @@ def new_project(vaults: list[Vault], slug: str, vault_id: str, name: str, prefix
         f'name = "{toml_name}"\nprefix = "{prefix}"\nstate = "active"\ngit_provider = "{provider}"\n'
         'commit_email = ""\n\n# [[repos]]\n# name = "my-repo"\n# path = "C:/path/to/my-repo"\n\n'
         '# [[rules]]\n# text = "No push except for production deploys"\n# level = "block"\n'
-        '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n\n'
+        '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n# hint = "leave the commit local and tell the user"\n\n'
         '# [gates]\n# seal = true    # git commit needs a valid review seal\n'
         '# done = true    # only you move a task to done, with case.py accept\n'
         '# secrets = true # agents do not open .env and key files, and no commit carries a secret\n', encoding="utf-8")
@@ -687,6 +687,8 @@ def accept(project: Project, task_id: str, yes: bool) -> int:
             print(gates.seal_report(project, task_id)[1])
         except CaseError as exc:
             print(f"seal: not checked ({exc})")
+    if fm.get("status") == "review":
+        print("\n".join(gates.summary(project, task_id)))
     pending, ticked = gates.criteria(path)
     if fm.get("status") == "review" and (pending or not ticked):
         if pending:
@@ -1273,9 +1275,13 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "sabotage":
             import gates
             import sabotage
-            repo, _ = gates.task_repo(project_of(vaults, a.project, a.task), a.task, a.repo)
+            project = project_of(vaults, a.project, a.task)
+            repo, _ = gates.task_repo(project, a.task, a.repo)
+            before = gates.fingerprint(*gates.current_state(project, a.task, repo, a.base))
             code, text = sabotage.sabotage(repo, a.base, max(1, a.max), a.seconds, a.tests)
             print(text)
+            if gates.fingerprint(*gates.current_state(project, a.task, repo, a.base)) == before:
+                gates.keep_sabotage(project, a.task, repo, before, code, text)
             return code
         if a.cmd == "ready":
             import preflight

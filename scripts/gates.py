@@ -96,8 +96,8 @@ def hashes(folder: Path, files: list[str]) -> dict[str, str]:
     return out
 
 
-def changed_files(repo: Path, base: str) -> dict[str, str]:
-    """Every file whose content differs from `base`: committed, staged, unstaged and new ones not ignored by git.
+def _against(repo: Path, base: str, *options: str) -> str:
+    """`git diff-tree` between `base` and what the repo has now: committed, staged, unstaged and new files not ignored.
 
     Uses a temporary index and object folder, so the repo's own index is not touched. Git applies its line-ending
     rules, so CRLF in the working tree and LF in the commit are the same content.
@@ -113,7 +113,22 @@ def changed_files(repo: Path, base: str) -> dict[str, str]:
             shutil.copy2(index, env["GIT_INDEX_FILE"])
         git(root, "add", "-A", env=env)
         tree = git(root, "write-tree", env=env).strip()
-        return _entries(git(root, "diff-tree", "-r", "-z", "--no-renames", base, tree, env=env))
+        return git(root, "diff-tree", "-r", "-z", "--no-renames", *options, base, tree, env=env)
+
+
+def changed_files(repo: Path, base: str) -> dict[str, str]:
+    """{path: content hash or "deleted"} of every file whose content differs from `base`."""
+    return _entries(_against(repo, base))
+
+
+def changed_sizes(repo: Path, base: str) -> dict[str, tuple[int, int] | None]:
+    """{path: (lines added, lines removed)} of every file that differs from `base`; None for a binary one."""
+    out = {}
+    for entry in _against(repo, base, "--numstat").split("\0"):
+        if entry:
+            added, removed, path = entry.split("\t", 2)
+            out[path] = None if added == "-" else (int(added), int(removed))
+    return out
 
 
 def fingerprint(base: str, files: dict[str, str]) -> str:
@@ -344,6 +359,80 @@ def criteria(path: Path) -> tuple[list[str], int]:
     boxes = re.findall(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*\[([ \txX]*)\](?!\()[ \t]*(\S.*)$", text)
     pending = [line.strip() for mark, line in boxes if not mark.strip()]
     return pending, len(boxes) - len(pending)
+
+
+def _sabotage_file(project: Project, task_id: str) -> Path:
+    return project.dir / RECORDS / "sabotage" / f"{task_id}.json"
+
+
+def _sabotages(project: Project, task_id: str) -> dict:
+    try:
+        kept = json.loads(_sabotage_file(project, task_id).read_text(encoding="utf-8"))["repos"]
+        return kept if isinstance(kept, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def keep_sabotage(project: Project, task_id: str, repo: Repo, reviewed: str, code: int, text: str) -> None:
+    """Keep the result of `sabotage` for `accept`. It belongs to one exact code, as a seal does."""
+    path = _sabotage_file(project, task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    kept = {**_sabotages(project, task_id), repo.name: {"fingerprint": reviewed, "exit": code, "report": text}}
+    path.write_text(json.dumps({"schema": 1, "task": task_id, "repos": kept}, indent=2) + "\n", encoding="utf-8")
+
+
+CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".go", ".rs", ".java", ".kt", ".scala", ".cs", ".php",
+        ".rb", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".sh", ".ps1", ".tf"}
+TEST_NAME = re.compile(r"(^|/)(tests?|specs?|__tests__)/|(^|/)test_[^/]*$|(^|/)conftest\.py$|[._-](test|spec)s?\.[^/.]+$|(Test|Tests|Spec)\.\w+$")
+
+
+def _changes(project: Project, task_id: str, repo: Repo) -> list[str]:
+    import evals
+    seal = load_seals(project, task_id).get(repo.name)
+    start = seal["base"] if seal else base_commit(repo.path, repo.base)
+    sizes = changed_sizes(repo.path, start)
+    if not sizes:
+        return [f"'{repo.name}': no change to show"]
+    lines = [f"'{repo.name}': {len(sizes)} file(s), +{sum(s[0] for s in sizes.values() if s)} "
+             f"-{sum(s[1] for s in sizes.values() if s)} lines"]
+    biggest = sorted(sizes, key=lambda p: (-sum(sizes[p] or (0, 0)), p))
+    lines += [f"  {p}  " + ("binary" if sizes[p] is None else "+{} -{}".format(*sizes[p])) for p in biggest[:8]]
+    lines += [f"  … and {len(sizes) - 8} more"] if len(sizes) > 8 else []
+    files = changed_files(repo.path, start)
+    code = [p for p in files if Path(p).suffix.lower() in CODE and not TEST_NAME.search(p)]
+    look = []
+    if code and not any(TEST_NAME.search(p) and content != DELETED for p, content in files.items()):
+        look.append("code changed and no test did")
+    if gone := [p for p, content in files.items() if content == DELETED and TEST_NAME.search(p)]:
+        look.append(f"tests deleted: {', '.join(gone[:5])}")
+    if any(p.endswith(".py") and files[p] != DELETED for p in code):
+        last = _sabotages(project, task_id).get(repo.name)
+        if not last or last.get("fingerprint") != fingerprint(start, files):
+            look.append("nobody has checked whether the tests notice a mistake in this code: "
+                        f"case.py sabotage --project {project.slug} --task {task_id}")
+        elif last.get("exit") != 0:
+            look.append("sabotage: " + str(last.get("report", "")).replace("\n", "\n    "))
+        else:
+            lines.append("sabotage: " + str(last.get("report", "")).replace("\n", "\n  "))
+    if problem := evals.missing(project, repo, files):
+        look.append(f"evaluation: {problem}")
+    return lines + [f"  look: {line}" for line in look] + [f"the whole change: git -C \"{repo.path.as_posix()}\" diff {start[:12]}"]
+
+
+def summary(project: Project, task_id: str) -> list[str]:
+    """What the user should see before accepting: the size of the change and what nobody has checked. Never a verdict."""
+    try:
+        first = task_repo(project, task_id)[0]
+        repos = [first, *(r for r in project.repos if r.name in load_seals(project, task_id) and r.name != first.name)]
+    except CaseError:
+        return []  # not a code task, or its branch is not checked out: the line of the seal says so
+    out = []
+    for repo in repos:
+        try:
+            out += _changes(project, task_id, repo)
+        except CaseError as exc:
+            out.append(f"'{repo.name}': the change cannot be shown ({exc})")
+    return out
 
 
 def set_done(project: Project, task_id: str) -> Path:

@@ -27,7 +27,7 @@ and cannot block anything. After an interrupted turn nothing clears it: viewers 
 
 `.case/`, where `case.py` keeps the review seals, can be read but not written.
 
-The project's settings are `project.toml`, `CLAUDE.md`, `GEMINI.md`, `.claude/` and `.agents/`. An agent that could
+The project's settings are `project.toml`, `CLAUDE.md`, `GEMINI.md`, `CLAUDE.local.md`, `GEMINI.local.md`, `.claude/` and `.agents/`. An agent that could
 change them could remove the hook, so it has to show you the change instead. Files with those names inside a repo are
 ordinary files.
 

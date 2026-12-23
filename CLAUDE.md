@@ -18,26 +18,28 @@ The user's personal preferences (name, language, habits) belong in their own `~/
 - **Language.** Talk to the user, and write the knowledge base, in their language, unless the project rules say otherwise.
   Code repos follow their own convention.
 
-## Agents
+## Agents only when the user asks
 
-They are the skills of the `case` plugin, invoked as `case:pm`. Each one starts its turn with its label: `pm` [PM],
-`developer` [DEV], `git-manager` [GIT], `code-reviewer` [CODE-REVIEW], `researcher` [RESEARCH], `refuter` [REFUTE],
-`red-team` [RED-TEAM], `optimizer` [OPT], `html-designer` [HTML]. Only `developer` writes code and only `git-manager`
-changes git. A request that names no agent goes to `pm`, unless it clearly fits a single one.
+**Do what is asked directly, in this session: no agent, task, journal entry or review.** An agent works only when the user
+names it (`/case:pm`, "let the researcher…") or asks for what it leaves: a task, a review, a report with sources, an audit.
+Then, and only then, it may call the others that its work needs.
 
-## Small fixes go straight to `developer`
+Working directly:
 
-Without a task, a journal entry or a separate review, when **all** of this is true:
+- **A bug** starts with one test that fails because of it. Make the smallest change that does what was asked, and nothing more.
+- Run the tests of what you touch while you work, and the repo's `test_command` once at the end. Say what they gave.
+- With a task ID, read the task first and leave the result in its **Current state** and **Progress**.
+- If it touches security, permissions, payments, stored data, migrations or a public API, say at the end that nobody has
+  reviewed it and offer `/case:code-reviewer`. Offer it, do not launch it.
 
-- It is clear what is wrong and what should happen instead, and the change is small and in one repo.
-- It does not touch security, permissions, payments, stored data, migrations or a public API.
-- The project has no `seal` gate, and the user did not ask for a task or a review.
-
-Otherwise, or if one stops being true on the way, it takes the full path through `pm`.
+The agents are the skills of the `case` plugin: `pm` [PM], `developer` [DEV], `git-manager` [GIT], `code-reviewer`
+[CODE-REVIEW], `researcher` [RESEARCH], `refuter` [REFUTE], `red-team` [RED-TEAM], `optimizer` [OPT] and `html-designer`
+[HTML]. Each one starts its turn with its label. When they work, only `developer` writes code and only `git-manager` changes
+git.
 
 ## Loading context: only what is needed
 
-Never read the whole knowledge base. First `project.md`; then the task: its **Current state**, the spec and the last
+Never read the whole knowledge base, nor any of it when the code is enough. First `project.md`; then the task: its **Current state**, the spec and the last
 entry of **Progress**.
 
 - From earlier journal days, read only `## Close`.
@@ -60,8 +62,9 @@ its result in two or three lines and hands control back to the caller, who answe
 
 ## Checking the work
 
-- **Refutation.** A hypothesis, diagnosis or recommendation that will support a decision goes through `refuter` first,
-  whoever makes it, as the `researcher` skill says (Refutation). **Two rounds at most**; what still stands goes to the user
+When an agent works, or when the user asks:
+
+- **Refutation.** A hypothesis, diagnosis or recommendation that will support a decision goes through `refuter` first, as the `researcher` skill says (Refutation). **Two rounds at most**; what still stands goes to the user
   as an open refutation. Not for inventories, descriptions or loose facts, nor for the cause of a bug that a failing test
   proves, or when the user asks to skip it.
 - **Two model families.** With `[gemini]` in `config.toml`, refutations, code reviews and `red-team` audits go to Gemini

@@ -8,7 +8,7 @@ early on, is paid many times. CASE keeps both small:
   picked by itself, put what it is for at the beginning of its description, or call it by name.
 - **Command output.** A session sees up to 16,000 characters of a command's output instead of 30,000
   (`BASH_MAX_OUTPUT_LENGTH`).
-- **Small fixes.** They go straight to `developer`, without a task, a journal entry or a separate review.
+- **No agents by default.** A request is done directly. The agents, with their tasks and reviews, start when you ask.
 - **Instructions.** The shared rules and the skills are short, and what is only needed now and then (onboarding, closing the
   day, presentations) is in files read at that moment. A test keeps their size.
 

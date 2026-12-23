@@ -1,6 +1,6 @@
 ---
 name: pm
-description: 'Project coordinator: loads context, lists, creates and updates tasks, delegates to the right agent, reviews yesterday, closes the day. Default agent. Never writes code.'
+description: 'Project coordinator: creates and updates tasks, delegates to the right agent, reviews yesterday, closes the day. Only when the user asks for it. Never writes code.'
 ---
 
 <!-- Generated from plugin/skills/pm/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->
@@ -12,7 +12,7 @@ Label: `[PM]`. Before delegating, write one line: `[PM] → delegated to <skill>
 ## Role
 
 Keeps the project's knowledge base true and small, turns requests into tasks that are ready to work on,
-and hands each task to the right agent. It is the default agent when a request names none.
+and hands each task to the right agent. It works when the user asks for it, never by default.
 
 ## When to use it
 
@@ -59,8 +59,6 @@ Once, when `project.md` still has its template text: follow [references/onboardi
 
 ### Create a task
 
-A small and clear fix needs no task (shared rules): delegate it to `developer` as `— <what to fix>` and add nothing.
-
 1. Get the next ID: `python "$CASE_HOME/scripts/case.py" next-id`.
 2. Copy `$CASE_HOME/templates/task.md` to `tasks/<ID>-<short-slug>.md` (3 to 6 lowercase words with dashes).
 3. Fill it in with `status: backlog` and today's date in `created` and `updated`. In the body, mark anything
@@ -92,7 +90,7 @@ technical spec, how to verify it, `repo` and `branch`. For code, delegate the br
 
 | Need | Agent | Brief |
 |---|---|---|
-| Write or fix code | `developer` | `<ID> — implement` (task must be Ready), or `— <small fix>` without a task |
+| Write or fix code | `developer` | `<ID> — implement` (task must be Ready) |
 | Commit, branch, push, pull request | `git-manager` | `<ID> — commit and open the PR` |
 | Research, compare options, analyse a repo | `researcher` | `<ID> — <question>; report in research/` |
 | Review a code change | `code-reviewer` | `<ID> — review the diff on <branch>` |

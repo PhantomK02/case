@@ -66,10 +66,10 @@ Con un proyecto inventado, `shop`:
    proyecto.
 6. La aceptas con `case.py accept`, y solo entonces está en `done`.
 
-**Los arreglos pequeños se saltan casi todo esto.** Un fallo claro con un cambio pequeño va directo a `developer`, que escribe un
-test que falla, hace el cambio más pequeño que lo arregla y avisa de que nadie lo ha revisado. La seguridad, los permisos,
-los pagos, los datos guardados, las migraciones, las API públicas y los proyectos con el control `seal` siguen siempre el
-camino completo, igual que todo lo que pidas como tarea o con revisión.
+**Tú decides cuándo seguir este camino.** Por defecto CASE hace lo que le pides directamente, en una sola sesión: si es un fallo,
+escribe un test que falla, hace el cambio más pequeño, pasa los tests y trabaja detrás del mismo hook de seguridad. Los
+agentes, las tareas y las revisiones empiezan cuando los pides, con `/case:pm` o con «revísalo». Un proyecto con el control
+`seal` siempre necesita una revisión antes de un commit.
 
 ## Los agentes
 

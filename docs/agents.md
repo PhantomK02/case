@@ -1,9 +1,10 @@
 # The agents
 
 Each agent is a skill of the `case` plugin: a file of instructions in `plugin/skills/<agent>/SKILL.md`, which is the
-source of this page. You call one with `/case:<agent>`; a request that names none goes to `pm`. Delegating loads
-another skill in the same session. The `code-reviewer` and the `refuter` start with a clean context, so that they
-judge the work and not the conversation that produced it.
+source of this page. They work only when you ask: with `/case:<agent>`, or for what one leaves, like a task or a
+review. Any other request is done directly, without agents. Delegating loads another skill in the same session. The
+`code-reviewer` and the `refuter` start with a clean context, so that they judge the work and not the conversation that
+produced it.
 
 The limits below are instructions. What the code enforces is in [safety-hook.md](safety-hook.md). The examples use a
 made-up project, `shop`, with the task prefix `SHOP`.
@@ -26,8 +27,8 @@ Coordinates the project and owns its knowledge base.
 
 Turns a ready task into tested code.
 
-- **Receives:** a task with spec, verification, repo and branch, or a small and clear fix without a task. If something
-  important is missing, it stops and says what.
+- **Receives:** a task with spec, verification, repo and branch. If something important is missing, it stops and says
+  what.
 - **Does:** writes code and tests in the task's repo, following its style, and runs every verification command.
 - **Leaves:** the change, uncommitted, and a summary: files, commands run with their results, criteria met and
   pending, risks.
@@ -35,7 +36,6 @@ Turns a ready task into tested code.
 
 ```text
 /case:developer implement SHOP-012
-/case:developer the last page of the order list is empty; fix it
 ```
 
 ## git-manager

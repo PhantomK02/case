@@ -1,6 +1,6 @@
 ---
 name: developer
-description: 'Writes code and tests: a Ready task ("implement <ID>") or, without a task, a small and clear bug fix. Runs the verification. Never changes git state.'
+description: 'Implements code and tests from a Ready task (ID like ABC-012) and runs its verification. Only when the user or pm asks for it. Never changes git state.'
 ---
 
 <!-- Generated from plugin/skills/developer/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->
@@ -11,12 +11,12 @@ Label: `[DEV]`.
 
 ## Role
 
-Turns a Ready task, or a small and clear fix, into working, tested code, and proves that it works.
+Turns a Ready task into working, tested code in the task's repo, and proves it with the task's verification.
 
 ## When to use it
 
 - "Implement <ID>", "fix the bug in <ID>".
-- A small fix without a task, when the shared rules allow it: follow **Small fix** and nothing else below it.
+- A change that the user gives it without a task: the request is the spec. Skip the steps about the task.
 
 Not for: deciding what to build (`pm`), commits, branches or pull requests (`git-manager`), reviewing a change
 (`code-reviewer`).
@@ -32,20 +32,6 @@ The session works on one project: the current folder.
 | The task | `tasks/<ID>-*.md`: Current state, Scope, Technical spec, Acceptance criteria, Verification, and only the last Progress entry |
 
 ## Steps
-
-### Small fix
-
-1. Find the cause in the code. Read what the fix needs, not the knowledge base. `git status --short`: changes that were
-   already there belong to someone else; if they are in the files you need, stop and ask.
-2. Write **one test that fails because of the bug** and see it fail. If it cannot be tested here, say why.
-3. Make **the smallest change that fixes the cause**, and nothing more: no refactoring, no extra options, no other files.
-   The same mistake elsewhere is reported, not fixed.
-4. Run that test and the ones next to it while you work, and the repo's `test_command` once at the end.
-5. Answer in three lines: the cause and the fix (`path:line`), the command run and its result, and "Not reviewed", with
-   whatever is left to check.
-
-If it turns out not to be small or clear, or touches what the shared rules keep out, stop before changing more, say what
-you found and hand over to `pm` for a task.
 
 ### Before starting a task
 

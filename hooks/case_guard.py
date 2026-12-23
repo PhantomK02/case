@@ -103,7 +103,7 @@ FIND_ALL = FIND_RUN | {"-type", "-mindepth", "-maxdepth", "-depth", "-delete", "
 CODE_DELETES = re.compile(r"\b(?:rmtree|rmsync|rimraf|rm_rf|rmdir(?:sync)?|fs\.rm)\s*\(\s*(?:[\w.]*path\(\s*)?r?[\"']([^\"'\n]+)[\"']", re.I)
 CASE = r"(?:case\.py|casectl(?:\.cmd)?)[\"',\s]+"
 ACCEPT = re.compile(CASE + r"accept\b", re.I)
-USER_ONLY = re.compile(CASE + r"(init|update|trust|evaluate|history\b[^\n;|&]*\s[\"']?--(?:on|restore))\b", re.I)
+USER_ONLY = re.compile(CASE + r"(init|update|trust|evaluate|holdout|history\b[^\n;|&]*\s[\"']?--(?:on|restore))\b", re.I)
 HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
 CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
 DONE_LINE = re.compile(r"(?im)^\s*status:\s*[\"']?done\b")
@@ -131,15 +131,21 @@ READONLY_REASON = ("this is a read-only session (CASE_READONLY): no writing and 
 
 
 # The rule behind each reason, for the record of blocks. A reason may quote the command, so only these names are kept.
+RULE_STARTS = (  # first: what follows these is a path of the call, which may say anything
+    ("reading outside", "outside the project"), ("writing outside", "outside the project"), ("the command reaches outside", "outside the project"),
+    ("this command may write outside", "outside the project"), ("the code lists a folder outside", "outside the project"),
+    ("the command names another project", "another project"), ("it would delete", "delete the project's data or a repo"),
+)
 RULES = (
+    (SECRET_REASON, "secrets"), ("it would commit a secret", "commit with a secret"),
     ("deleting a whole drive", "delete a drive or home folder"), ("force push", "force push"), (DOWNLOADED, "downloaded script"),
     (IGNORED, "git clean of ignored files"), (SYSTEM, "system command"), ("reading secrets", "secrets"),
-    ("the hook failed", "error in the hook"), ("it would delete", "delete the project's data or a repo"),
+    ("the hook failed", "error in the hook"),
     ("only the user accepts", "accept a task"), ("only the user runs", "command only for the user"),
     ("an evaluation may cost", "command only for the user"), (READONLY_REASON, "read-only session"), (PROTECTED_REASON, "project settings"),
-    ("this command loads", "secrets"), (SECRET_REASON, "secrets"), ("checks each commit for secrets", "commit with a secret"),
+    ("this command loads", "secrets"), ("checks each commit for secrets", "commit with a secret"),
     ("commits only sealed code", "commit without a seal"), ("a reviewer does not seal", "reviewer that writes"),
-    (REVIEWER_REASON, "reviewer that writes"), ("names another project", "another project"), ("outside", "outside the project"),
+    (REVIEWER_REASON, "reviewer that writes"),
     ("session", "session in the wrong folder"),
 )
 RECORD: tuple[Path, list[str]] | None = None  # set by main(): where blocks are noted, and the project's own rules
@@ -153,7 +159,8 @@ def note_block(reason: str) -> None:
     file, own = RECORD
     try:
         mine = next((f"project rule: {text}" for text in own if reason.startswith(f"project rule: {text}")), None)
-        rule = mine or next((name for part, name in RULES if part in reason), "other")
+        known = next((name for start, name in RULE_STARTS if reason.startswith(start)), None)
+        rule = mine or known or next((name for part, name in RULES if part in reason), "other")
         file.parent.mkdir(exist_ok=True)
         if file.exists() and file.stat().st_size > RECORD_MAX:
             lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -176,7 +183,7 @@ def temp_folder(text: str) -> str:
 
 
 GIT_BASH = False  # set by main() for each call
-FOLD = str.lower if os.name == "nt" else (lambda s: s)
+FOLD = str.lower if os.name == "nt" or sys.platform == "darwin" else (lambda s: s)  # both ignore case in paths
 
 
 def norm(text: str) -> str:
@@ -328,8 +335,12 @@ def session_output(req: dict) -> list[Path]:
 
 
 def glob_base(pattern: str) -> str | None:
-    """The fixed folder at the start of an absolute glob pattern, if any."""
+    """The folder where a glob pattern starts to look, if it is not simply the one it is run from."""
     s = str(pattern).replace("\\", "/")
+    parts = s.split("/")
+    if ".." in parts:  # as far up as it may go: `**` can be no folder at all, and any other wildcard is one folder
+        up = parts[:len(parts) - parts[::-1].index("..")]
+        return "/".join("x" if re.search(r"[*?\[{]", p) else p for p in up if p != "**")
     if not re.match(r"^([a-zA-Z]:/|/|~/)", s):
         return None
     cut = re.search(r"[*?\[{]", s)
@@ -409,6 +420,7 @@ def main() -> None:
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
                      project.dir / "CLAUDE.local.md", project.dir / "GEMINI.md", project.dir / "GEMINI.local.md", project.dir / "project.toml", project.dir / ".case"]
+        foreign += [v.path / "holdout" for v in vaults]  # tests agents do not see, also before the folder exists
     foreign += [v.history for v in vaults if v.history]  # old versions of every project of the vault
     reviewer = str(req.get("agent_type") or "") if project else ""
     if reviewer not in REVIEWERS:
@@ -490,7 +502,7 @@ def main() -> None:
         def taken(path: Path) -> bool:
             if not is_within(path, root) or kind and path.exists() and kind != ("d" if path.is_dir() else "f"):
                 return False
-            tail = path.relative_to(root).as_posix()
+            tail = "/".join(path.parts[len(root.parts):]) or "."  # relative_to minds the case, is_within may not
             shown = start.replace("\\", "/").rstrip("/") + ("" if tail == "." else f"/{tail}")
             results = [denied != fnmatch.fnmatchcase((path.name if what == "name" else shown).lower(), pattern.lower())
                        for denied, what, pattern in tests]
@@ -1080,7 +1092,9 @@ def main() -> None:
                 if raw and not str(raw).startswith("!"):
                     refuse_secret(resolve(str(raw), cwd))
         if tool == "Glob":
-            check_path(glob_base(data.get("pattern", "")), read_roots, "reading")
+            for one in braces(str(data.get("pattern") or "").replace("$", "x")):  # here `$` is a letter, not a variable
+                if (base := glob_base(one)) is not None:
+                    check_path(str(resolve(base, resolve(str(asked), cwd) if asked else cwd)), read_roots, "reading")
     elif tool in WRITE_TOOLS:
         if readonly:
             block(READONLY_REASON)

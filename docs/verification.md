@@ -69,6 +69,23 @@ The tests still pass with these faults:
   with a program in the repo, such as `.venv/bin/python`, does work.
 - A fault nobody notices is a hint, not a verdict: some changes make no difference to the result.
 
+## Hidden tests
+
+An agent that sees every test can write code that only satisfies those tests, or weaken them. You can keep some apart:
+
+1. Put them in `<vault>/holdout/<project>/<repo>/`. Write them yourself, or in a session outside the project.
+2. Add the command under the repo in `project.toml`, with `{holdout}` where the folder goes:
+   `holdout_command = "python -m pytest -q {holdout}"`
+
+`case.py verify` runs them in the repo after the `test_command`, and there is no seal if they fail. The agent only reads
+that they pass or fail. You see the details with `casectl holdout`, which the hook does not let agents run.
+
+- The hook stops the project's sessions from reading or writing that folder. It is a guard rail: a program the agent
+  writes could still open it. Hub sessions can read it, as everything in the vaults.
+- Pass or fail is also information. An agent that tries again and again learns something from it.
+- The temporary files of the run and the cache of pytest go inside `holdout/` and are deleted at the end, so that they leave
+  no names where an agent can look. Other tools may leave some in the repo.
+
 ## Evaluations
 
 For a repo with prompts, a model or retrieval, passing tests do not say whether the answers got worse. If the repo has an

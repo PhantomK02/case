@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
     AGENTS, ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
-    clear_live_status, config_path, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
+    clear_live_status, config_path, find_project, holdout_dir, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
     write_live_status,
 )
 
@@ -671,6 +671,15 @@ def listed_states(project: Project) -> dict[str, set[str]] | None:
 VERIFY_LIMIT = 1400
 
 
+def _hidden(project: Project, repo, timeout: int, lines: list[str]) -> bool:
+    if not repo.holdout_command:
+        return True
+    import gates
+    ok, text = gates.run_holdout(project, repo, timeout)
+    lines.append(f"{'PASS' if ok else 'FAIL'} {text}")
+    return ok
+
+
 def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> tuple[int, str]:
     """Run each repo's test_command (or only the task's repo). No model, no network of its own."""
     import subprocess
@@ -696,6 +705,7 @@ def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> 
             continue
         if not r.test_command:
             lines.append(f"SKIP {r.name} ({branch}): no test_command in project.toml")
+            failed |= not _hidden(project, r, timeout, lines)
             continue
         started_at = write_live_status(project.slug, "developer", "verify",
                                        f"Ejecutando tests de {r.name}…", task=task_id)
@@ -711,6 +721,7 @@ def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> 
         lines.append(f"{'PASS' if ok else 'FAIL'} {r.name} ({branch}): {r.test_command}")
         if not ok:
             lines += [f"  {line[:160]}" for line in tail]
+        failed |= not _hidden(project, r, timeout, lines)
     text = "\n".join(lines)
     if len(text) > VERIFY_LIMIT:
         text = text[:VERIFY_LIMIT].rsplit("\n", 1)[0] + "\n  …"
@@ -1180,6 +1191,9 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--project", help="default: the task's project")
     ev.add_argument("--repo", help="default: the task's repo")
     ev.add_argument("--timeout", type=int, default=1800, help="seconds (default 1800)")
+    ho = sub.add_parser("holdout", help="for the user: run the tests agents do not see, with their output")
+    ho.add_argument("--project", help="default: the project you are in")
+    ho.add_argument("--timeout", type=int, default=280, help="seconds for each repo (default 280)")
     hs = sub.add_parser("history", allow_abbrev=False, help="old versions of a project's notes and tasks (local, optional)")
     hs.add_argument("path", nargs="?", help="only this file or folder")
     hs.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
@@ -1322,6 +1336,16 @@ def main(argv: list[str] | None = None) -> int:
             return code
         if a.cmd == "accept":
             return accept(project_of(vaults, a.project, a.task), a.task, a.yes)
+        if a.cmd == "holdout":
+            import gates
+            project = pick_project(vaults, a.project)
+            hidden = [r for r in project.repos if r.holdout_command]
+            if not hidden:
+                raise CaseError(f"no repo of '{project.slug}' has a holdout_command in project.toml")
+            results = [gates.run_holdout(project, r, a.timeout, show=True) for r in hidden]
+            for (ok, text), r in zip(results, hidden):
+                print(f"{'PASS' if ok else 'FAIL'} {text} ({holdout_dir(project, r)})")
+            return 0 if all(ok for ok, _ in results) else 1
         if a.cmd == "evaluate":
             import evals
             import gates

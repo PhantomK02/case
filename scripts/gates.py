@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from _vault import parse_frontmatter, read_text, split_frontmatter
-from case_core import CaseError, Project, Repo, is_within
+from case_core import CaseError, Project, Repo, holdout_dir, is_within
 
 RECORDS = ".case"
 DELETED = "deleted"
@@ -208,12 +209,19 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
     if problem := evals.missing(project, repo, files):
         raise CaseError(f"not sealed: {problem}")
     checks = []
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     if repo.test_command:
-        code = run_quietly(repo.test_command, repo.path, timeout, {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        code = run_quietly(repo.test_command, repo.path, timeout, env)
         checks.append({"command": repo.test_command, "exit": code})
         if code != 0:
             raise CaseError(f"not sealed: the tests of '{repo.name}' "
                             + (f"did not finish in {timeout} s" if code is None else f"fail (exit {code})"))
+    if repo.holdout_command:
+        ok, text = run_holdout(project, repo, timeout)
+        if not ok:
+            raise CaseError(f"not sealed: {text}")
+        checks.append({"command": repo.holdout_command, "exit": 0})
+    if checks:
         if changed_files(repo.path, start) != files:
             raise CaseError("not sealed: running the tests changed files of the repo; ignore them in git or remove them")
     seal = {"fingerprint": reviewed, "base": start, "files": files, "reviewer": reviewer, "verdict": "approve",
@@ -223,6 +231,27 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
     data = {"schema": 1, "task": task_id, "repos": {**load_seals(project, task_id), repo.name: seal}}
     path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
     return seal
+
+
+def run_holdout(project: Project, repo: Repo, timeout: int = 280, show: bool = False) -> tuple[bool, str]:
+    """Run the tests agents do not see. They only learn whether the tests pass; `show` is for the user."""
+    folder = holdout_dir(project, repo)
+    if not repo.path.is_dir():
+        return False, f"'{repo.name}': repo folder not found"
+    if not folder.is_dir() or not any(folder.iterdir()):
+        return False, f"'{repo.name}' has a holdout_command and no hidden tests: the user puts them in {folder}"
+    # What a run leaves behind (temporary folders, the cache of pytest) names the tests: it goes where the hook lets no agent look
+    with tempfile.TemporaryDirectory(prefix=".run-", dir=project.vault.path / "holdout", ignore_cleanup_errors=True) as tmp:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTEST_DEBUG_TEMPROOT": tmp,
+               "PYTEST_ADDOPTS": f"{os.environ.get('PYTEST_ADDOPTS', '')} -o {shlex.quote(f'cache_dir={Path(tmp).as_posix()}/cache')}".strip()}
+        code = run_quietly(repo.holdout_command.replace("{holdout}", f'"{folder.as_posix()}"'), repo.path, timeout, env, show)
+    if code == 0:
+        return True, f"the hidden tests of '{repo.name}' pass"
+    if show:
+        return False, f"the hidden tests of '{repo.name}' " + (f"did not finish in {timeout} s" if code is None else f"fail (exit {code})")
+    how = f"did not finish in {timeout} s" if code is None else "fail"
+    return False, (f"the hidden tests of '{repo.name}' {how}. Do not look for them: read the task again and check what the code "
+                   "does with cases your tests leave out. The user sees which one fails with `casectl holdout`")
 
 
 def run_quietly(command: str, cwd: Path, timeout: float, env: dict | None = None, show: bool = False) -> int | None:

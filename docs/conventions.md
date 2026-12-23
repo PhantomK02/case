@@ -91,6 +91,7 @@ claude_ai_connectors = false         # optional: leave your claude.ai connectors
 name = "billing"
 path = "../../../repos/billing"     # relative to the project folder, or absolute
 test_command = "python -m pytest -q"  # run by case.py verify inside the repo
+holdout_command = "python -m pytest -q {holdout}"  # optional: tests agents do not see (docs/verification.md)
 base = "develop"                      # optional: the branch the work starts from (default: origin/HEAD, main…)
 
 [[rules]]

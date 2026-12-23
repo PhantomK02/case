@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass, field
@@ -62,6 +63,7 @@ class Repo:
     test_command: str = ""
     base: str = ""
     eval: Eval | None = None
+    holdout_command: str = ""  # runs the tests agents do not see; {holdout} is their folder
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,11 @@ class Project:
     rules: list[Rule] = field(default_factory=list)
     gates: frozenset[str] = frozenset()
     connectors: bool = True  # the user's claude.ai connectors, in this project's sessions
+
+
+def holdout_dir(project: Project, repo: Repo) -> Path:
+    """Where the user keeps the tests agents do not see: outside the project's folder, which its sessions read whole."""
+    return project.vault.path / "holdout" / project.slug / repo.name
 
 
 # --- configuration -----------------------------------------------------------------------------------
@@ -223,6 +230,10 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
             problems.append(f"repos[{i}].test_command must be a string")
         if not isinstance(repo.get("base", ""), str):
             problems.append(f"repos[{i}].base must be the name of a branch")
+        hidden = repo.get("holdout_command", "")
+        if not isinstance(hidden, str) or hidden and "{holdout}" not in hidden or re.search(r"[\"']\{holdout\}|\{holdout\}[^\s\"']*[\"']", hidden):
+            problems.append(f"repos[{i}].holdout_command must be a command with {{holdout}}, without quotes, where the folder of "
+                            "the hidden tests goes")
         if "eval" in repo:
             problems += [f"repos[{i}].eval{p}" for p in _eval_problems(repo["eval"])]
         names.add(repo.get("name"))
@@ -275,7 +286,7 @@ def load_project(vault: Vault, folder: Path) -> Project:
         repos.append(Repo(raw["name"], (rpath if rpath.is_absolute() else folder / rpath).resolve(),
                           raw.get("test_command", "").strip(), raw.get("base", "").strip(),
                           Eval(ev["command"].strip(), tuple(ev["paths"]), ev["min_score"], ev["max_usd"], ev.get("usd"))
-                          if (ev := raw.get("eval")) else None))
+                          if (ev := raw.get("eval")) else None, raw.get("holdout_command", "").strip()))
     rules = [Rule(r["text"], r.get("level", "info"), tuple(r.get("deny", [])), r.get("hint", "").strip()) for r in data.get("rules", [])]
     return Project(
         slug=folder.name, name=data["name"].strip(), prefix=data["prefix"],
@@ -329,9 +340,15 @@ def find_project(slug: str, vaults: list[Vault] | None = None) -> Project:
 
 # --- helpers -----------------------------------------------------------------------------------------
 
+def fold_path(path: Path | str) -> str:
+    """The same text for every spelling of a path. macOS also ignores case, and normcase does not know."""
+    text = os.path.normcase(path)
+    return text.lower() if sys.platform == "darwin" else text
+
+
 def is_within(path: Path, root: Path) -> bool:
     try:
-        return os.path.commonpath([os.path.normcase(path), os.path.normcase(root)]) == os.path.normcase(root)
+        return os.path.commonpath([fold_path(path), fold_path(root)]) == fold_path(root)
     except ValueError:  # different drives on Windows
         return False
 

@@ -75,6 +75,8 @@ def test_blocks_are_noted_without_the_command(world):
     for command in commands:
         blocked(world, "Bash", {"command": command})
     blocked(world, "Read", {"file_path": str(world["shop"] / "SECRET.md")})
+    blocked(world, "Read", {"file_path": "/elsewhere/force push SECRET.txt"})  # its name is not the rule
+    commands["last"] = "outside the project"
     text = file.read_text(encoding="utf-8")
     kept = [json.loads(line) for line in text.splitlines()]
     assert [k["rule"] for k in kept] == [*commands.values(), "outside the project"]

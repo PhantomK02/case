@@ -235,6 +235,7 @@ case.py secrets [--repo R] [--commits N]  look for secrets in past commits (neve
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
 case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
 case.py accept --task T               for you: move a task from review to done
+case.py holdout [--project P]         for you: run the tests agents do not see, with their output
 case.py evaluate --task T             for you: run the repo's evaluation of its prompts or models (may cost money)
 case.py history [PATH] [--restore]    old versions of a project's folder, if you turn it on (--on VAULT)
 case.py demo [--pause SECONDS]        see the checks work on a made-up project (no model, nothing to configure)

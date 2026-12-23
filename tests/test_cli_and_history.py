@@ -59,7 +59,7 @@ def test_launchers(tmp_path):
 
 
 @pytest.mark.parametrize("command", [
-    "casectl accept BIL-020", "casectl.cmd accept BIL-020", "~/.local/bin/casectl accept BIL-020", "casectl init", "casectl evaluate BIL-020",
+    "casectl accept BIL-020", "casectl.cmd accept BIL-020", "~/.local/bin/casectl accept BIL-020", "casectl init", "casectl update", "casectl evaluate BIL-020",
     "casectl trust --project billing --yes", "python scripts/case.py trust --project billing --yes", "casectl history --on work",
     "casectl history tasks --restore", "casectl history --project billing --restore tasks", "echo y | casectl accept BIL-020",
     "bash -c 'casectl evaluate BIL-020'", "python -c \"import os; os.system('casectl init')\"",

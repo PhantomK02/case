@@ -181,12 +181,26 @@ Necesitas Python 3.11 o superior, git y Claude Code. Se recomienda Claude Code 2
 las versiones anteriores dejan pasar la llamada si el hook falla o tarda demasiado. Desarrollado y usado en Windows. Los tests también
 pasan en Linux; en macOS no se ha probado.
 
+Con [uv](https://docs.astral.sh/uv/), un solo comando dentro del repo en el que quieres trabajar:
+
+```text
+cd ruta/a/tu/repo
+uvx --from git+https://github.com/PhantomK02/case casectl init
+```
+
+Clona el motor en `~/.case/engine` y deja la configuración a su lado, en `~/.case/config.toml`. Con pipx es
+`pipx run --spec git+https://github.com/PhantomK02/case casectl init`. Si prefieres tener el motor en una carpeta tuya,
+clónalo y ejecuta su `init`:
+
 ```text
 git clone https://github.com/PhantomK02/case.git CASE
-cd CASE
 cd ruta/a/tu/repo
 python ruta/a/CASE/scripts/case.py init
 ```
+
+`casectl update` actualiza CASE más adelante. El repo también es un marketplace de plugins de Claude Code
+(`/plugin marketplace add PhantomK02/case`), pero el plugin solo trae los agentes: el hook de seguridad y las
+comprobaciones necesitan el motor, y cada sesión avisa si falta.
 
 `init` detecta el comando de tests, la rama base, el proveedor de git y el email de los commits, te deja corregirlos y
 enseña lo que va a crear antes de escribir nada. Pregunta aparte antes de instalar el plugin y de marcar la carpeta del

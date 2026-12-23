@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
     AGENTS, ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
-    clear_live_status, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
+    clear_live_status, config_path, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
     write_live_status,
 )
 
@@ -193,6 +193,14 @@ MARKETPLACE = "case-local"
 PLUGIN_SKILLS = ENGINE / "plugin" / "skills"
 
 
+def python_command() -> str:
+    """How the hooks start Python: many Macs and Linux machines only have `python3`, and a hook that cannot start blocks everything."""
+    import shutil
+    if shutil.which("python"):
+        return "python"
+    return f'"{Path(getattr(sys, "_base_executable", None) or sys.executable).as_posix()}"'
+
+
 def hook_settings(command: str) -> dict:
     """The safety hook. If it breaks or takes too long the call is blocked: without `onFailure` (Claude Code 2.1.295
     or later) it would go ahead."""
@@ -202,7 +210,7 @@ def hook_settings(command: str) -> dict:
 
 def live_hooks() -> dict:
     """The hook that tells viewers which agent is working: in the background, and unable to block anything."""
-    hook = {"type": "command", "command": f'python "{ENGINE / "hooks" / "live_status.py"}"', "timeout": 20, "async": True}
+    hook = {"type": "command", "command": f'{python_command()} "{ENGINE / "hooks" / "live_status.py"}"', "timeout": 20, "async": True}
     return {"PreToolUse": [{"matcher": "Skill|Agent", "hooks": [hook]}],
             "PostToolUse": [{"matcher": "Agent", "hooks": [hook]}], "Stop": [{"hooks": [hook]}]}
 
@@ -230,7 +238,7 @@ def settings_for(project: Project) -> dict:
         "permissions": {"additionalDirectories": list(dict.fromkeys([str(r.path) for r in project.repos] + [str(ENGINE)]
                                                                     + shared))},
         "enabledPlugins": {PLUGIN_ID: True},
-        "hooks": project_hooks(f'python "{hook}"'),
+        "hooks": project_hooks(f'{python_command()} "{hook}"'),
     }
 
 
@@ -275,8 +283,8 @@ def setup(run=None) -> list[str]:
                                             encoding="utf-8", errors="replace"))
     known = _read_json(claude_home() / "plugins" / "known_marketplaces.json")
     steps = []
-    source = ((known.get(MARKETPLACE) or {}).get("source") or {}).get("path")
-    moved = source is not None and Path(source).resolve() != ENGINE.resolve()
+    source = (known.get(MARKETPLACE) or {}).get("source") or {}  # no path: added from GitHub, and it has to match this engine
+    moved = bool(source) and (not source.get("path") or Path(source["path"]).resolve() != ENGINE.resolve())
     if MARKETPLACE in known and not moved:
         steps.append(["plugin", "marketplace", "update", MARKETPLACE])
     else:
@@ -324,6 +332,15 @@ def write_launchers(folder: Path | None = None) -> list[str]:
         return [f"casectl: ready ({folder})"]
     return [f"casectl: installed, but {folder} is not in your PATH. Add it and open a new terminal; until then use "
             f"python {script.as_posix()}"]
+
+
+def update() -> int:
+    """Bring the engine up to date and apply it: the plugin and every project's folder."""
+    import subprocess
+    if subprocess.run(["git", "-C", str(ENGINE), "pull", "--ff-only"]).returncode:
+        raise CaseError(f"the engine was not updated: look at git's message above, in {ENGINE}")
+    steps = ["setup", *(["sync"] if config_path().exists() else [])]  # as new processes: the code may have changed
+    return max(subprocess.run([sys.executable, str(ENGINE / "scripts" / "case.py"), step]).returncode for step in steps)
 
 
 def trust(project: Project) -> Path:
@@ -446,7 +463,7 @@ def write_generated(path: Path, text: str, mark: str, notes: list[str], label: s
 def agy_hooks(hub: bool = False) -> dict:
     """`.agents/hooks.json` for Antigravity (agy): the same guard, through its adapter."""
     hook = ENGINE / "hooks" / "agy_guard.py"
-    command = f'python "{hook}"' + (" --hub" if hub else "")
+    command = f'{python_command()} "{hook}"' + (" --hub" if hub else "")
     return {"case-guard": {"enabled": True, "PreToolUse": [
         {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 60}]}]}}
 
@@ -481,7 +498,7 @@ def hub_settings(vaults: list[Vault]) -> dict:
         "skillListingMaxDescChars": SKILL_DESCRIPTION,
         "permissions": {"additionalDirectories": [str(v.path) for v in vaults] + [str(s.path) for s in load_shared()]},
         "enabledPlugins": {PLUGIN_ID: True},
-        "hooks": hook_settings(f'python "{hook}" --hub'),
+        "hooks": hook_settings(f'{python_command()} "{hook}" --hub'),
     }
 
 
@@ -1175,6 +1192,7 @@ def main(argv: list[str] | None = None) -> int:
     ni = sub.add_parser("next-id", help="print the next free task id of a project")
     ni.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
     sub.add_parser("setup", help="install or update the case plugin in Claude Code")
+    sub.add_parser("update", help="for the user: bring CASE up to date (git pull), then setup and sync")
     sub.add_parser("hub", help="print the hub workspace folder")
     sh = sub.add_parser("shared", help="print shared folders (or the path of one with --id)")
     sh.add_argument("--id")
@@ -1212,6 +1230,8 @@ def main(argv: list[str] | None = None) -> int:
             for line in [*setup(), *write_launchers()]:
                 print(line)
             return 0
+        if a.cmd == "update":
+            return update()
         if a.cmd == "init":
             import init_repo
             return init_repo.init(Path.cwd())

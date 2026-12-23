@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 import case
-from case_core import ENGINE, PREFIX_RE, SLUG_RE, CaseError, Project, config_path, is_within, load_vaults, scan
+from case_core import ENGINE, PREFIX_RE, SLUG_RE, CaseError, Project, config_path, installed, is_within, load_vaults, scan
 from gates import try_git
 
 YES = ("y", "yes", "s", "si", "sí")
@@ -97,7 +97,7 @@ def init(cwd: Path) -> int:
     new_config = not config_path().exists()
     if new_config:
         print("CASE keeps tasks and notes in a folder of its own, a vault, outside your repos.")
-        folder = Path(ask("Folder for the vault", str(ENGINE.parent / "case-vault"))).expanduser().resolve()
+        folder = Path(ask("Folder for the vault", str((Path.home() if installed() else ENGINE.parent) / "case-vault"))).expanduser().resolve()
         if is_within(folder, repo) or is_within(folder, ENGINE) or is_within(repo, folder):
             raise CaseError("the vault must be outside the repo and outside the engine")
         vault_id, projects = "personal", []

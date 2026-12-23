@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CASE_HOME\" ] || echo 'CASE: this session has the agents but not the engine, so its safety hook and its checks are NOT active. Tell the user. To install it: uvx --from git+https://github.com/PhantomK02/case casectl init, inside a repo. If it is installed, open Claude Code in the folder that casectl workspace prints.'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

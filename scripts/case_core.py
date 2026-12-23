@@ -90,8 +90,15 @@ class Project:
 
 # --- configuration -----------------------------------------------------------------------------------
 
+def installed() -> bool:
+    """Did `casectl` (case_install.py) put the engine where it is?"""
+    return (ENGINE.parent.name, ENGINE.name) == (".case", "engine")
+
+
 def config_path() -> Path:
-    return Path(os.environ.get("CASE_CONFIG") or ENGINE / "config.toml")
+    """In the engine's folder; in ~/.case if casectl installed the engine there, so that replacing it loses nothing."""
+    inside = ENGINE / "config.toml"
+    return Path(os.environ.get("CASE_CONFIG") or (ENGINE.parent / "config.toml" if installed() and not inside.exists() else inside))
 
 
 def load_vaults(path: Path | None = None) -> list[Vault]:

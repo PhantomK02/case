@@ -11,8 +11,16 @@ docs = ["python-docx", "PyMuPDF"]
 dev = ["pytest", "jsonschema", "pyyaml"]
 gif = ["pillow"]  # scripts/record_demo.py
 
+[project.scripts]
+casectl = "case_install:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [tool.setuptools]
-packages = []  # not a Python package: scripts run from the repo
+packages = []  # not a Python package: scripts run from a clone of the repo
+py-modules = ["case_install"]  # which this one makes, for uvx and pipx
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

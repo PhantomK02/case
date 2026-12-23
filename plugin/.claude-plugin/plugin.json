@@ -1,6 +1,6 @@
 {
   "name": "case",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "description": "Agent system for software projects over a local markdown vault, one compartment per project",
   "author": {
     "name": "PhantomK02"

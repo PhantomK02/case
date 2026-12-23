@@ -168,12 +168,26 @@ You need Python 3.11 or later, git and Claude Code. Claude Code 2.1.295 or later
 versions let a call through if the safety hook breaks or takes too long. Developed and used on Windows. The tests also pass
 on Linux; macOS has not been tested.
 
+With [uv](https://docs.astral.sh/uv/), one command inside the repo you want to work on:
+
+```text
+cd path/to/your/repo
+uvx --from git+https://github.com/PhantomK02/case casectl init
+```
+
+It clones the engine into `~/.case/engine` and keeps the configuration next to it, in `~/.case/config.toml`. With pipx it
+is `pipx run --spec git+https://github.com/PhantomK02/case casectl init`. To have the engine in a folder of your own, clone
+it and run its `init`:
+
 ```text
 git clone https://github.com/PhantomK02/case.git CASE
-cd CASE
 cd path/to/your/repo
 python path/to/CASE/scripts/case.py init
 ```
+
+`casectl update` brings CASE up to date later. The repo is also a plugin marketplace for Claude Code
+(`/plugin marketplace add PhantomK02/case`), but the plugin alone only has the agents: the safety hook and the checks need
+the engine, and each session says so if it is missing.
 
 `init` finds the test command, the base branch, the git provider and the commit email, lets you correct them, and shows
 what it will create before writing anything. It asks separately before installing the plugin and before marking the
@@ -225,6 +239,7 @@ case.py evaluate --task T             for you: run the repo's evaluation of its 
 case.py history [PATH] [--restore]    old versions of a project's folder, if you turn it on (--on VAULT)
 case.py demo [--pause SECONDS]        see the checks work on a made-up project (no model, nothing to configure)
 case.py setup                         install or update the plugin
+case.py update                        for you: bring CASE up to date, then setup and sync
 case.py trust --project P --yes       mark a workspace as trusted in Claude Code
 case.py hub | shared [--id ID]        the hub folder; the shared folders
 case.py gemini --role R --brief TEXT  a read-only turn on Gemini in the project, no shell (exit 3: not available)

@@ -32,7 +32,7 @@ script).
   `resources/base.html`, `resources/brand/` (logos, brand manual), example HTMLs and `library/` (reusable pieces).
   Without a library, design from the contract in [references/contract.md](references/contract.md) with a sober,
   neutral palette, and say so.
-- Capture tool: `python "$CASE_HOME/scripts/html_capture.py" <file.html> --out <temp folder> [--page] [--pdf]`.
+- Capture tool: `python "$CASE_HOME/scripts/html_capture.py" <file.html> --out <temp folder> [--page] [--pdf] [--check]`.
 
 ### What is fixed and what is free
 
@@ -93,9 +93,10 @@ pictures: never data (charts are SVG), never diagrams, never logos or anything o
 
 ### Mode 4: check and critique
 
-Capture it and look at **every** screenshot with an art director's eye; fix in at least a second pass:
+Capture it with `--check`, which lists cut text, images that do not load and `[MISSING: …]` gaps, and fix those first.
+Then look at **every** screenshot with an art director's eye; fix in at least a second pass:
 
-- **Technical**: text overflowing or cut, overlaps, missing logos, `[MISSING: …]` gaps.
+- **Technical**: what `--check` cannot see: overlaps, contrast, missing logos.
 - **Hierarchy**: on each slide, what matters is clear in 3 seconds.
 - **Consistency**: the same grid, margins, type scale and use of colour throughout.
 - **Rhythm**: densities alternate; no three slides in a row with the same composition unless intended.
@@ -115,7 +116,8 @@ number of slides, `[MISSING: …]` gaps, new pieces proposed for the library and
 - Never writes or decides content, never invents figures, never draws or recreates logos, never changes the
   brand's fixed elements.
 - Writes only in the project's `artifacts/` (and its link in `project.md`) and, in mode 1 or with approval, in the
-  design library.
+  design library. A diagram asked for inside a document goes in the place the caller names, and nothing else there
+  changes.
 <!-- solo-claude:publish -->
 - Never publishes the presentation as a claude.ai Artifact or uploads it anywhere unless the user explicitly asks:
   its content may be confidential.

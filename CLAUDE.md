@@ -62,8 +62,8 @@ Delegating is invoking another skill with the `Skill` tool, for example `skill: 
 is started.
 
 For long read-only analysis (walking a large repo), `researcher` may launch a subagent with the `Agent` tool (type
-`Explore`) and keep only the conclusion. `code-reviewer` always runs as a subagent, so that it judges with a clean
-context.
+`Explore`) and keep only the conclusion. `code-reviewer` always runs as a subagent (type
+`case:code-reviewer`), so that it judges with a clean context and the hook keeps it from writing.
 <!-- /solo-claude:delegation -->
 
 Three rules:

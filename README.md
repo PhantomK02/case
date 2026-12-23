@@ -156,7 +156,8 @@ hook, when Claude Code is not available.
 
 ## Install
 
-You need Python 3.11 or later, git and Claude Code. Developed and used on Windows. The tests also pass
+You need Python 3.11 or later, git and Claude Code. Claude Code 2.1.295 or later is recommended: older
+versions let a call through if the safety hook breaks or takes too long. Developed and used on Windows. The tests also pass
 on Linux; macOS has not been tested.
 
 ```text
@@ -190,6 +191,9 @@ case.py project new <slug> ...        create a project from the template
 case.py check [--project P]           validate configuration, projects, tasks and the plugin
 case.py next-id [--project P]         next free task ID
 case.py verify --project P [--task T] run the repos' test commands, no model involved
+case.py ready --task T                is the task complete enough to implement it?
+case.py preflight --task T            before a commit: identity, branch, secrets and seal
+case.py secrets [--repo R] [--commits N]  look for secrets in past commits (never prints them)
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
 case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
 case.py accept --task T               for you: move a task from review to done

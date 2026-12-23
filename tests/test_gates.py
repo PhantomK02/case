@@ -202,7 +202,7 @@ def test_gates_are_off_by_default(shop, guard):
 def test_bad_gates_are_reported(shop):
     toml = shop["dir"] / "project.toml"
     toml.write_text(toml.read_text(encoding="utf-8").replace("seal = true", "seel = true"), encoding="utf-8")
-    with pytest.raises(CaseError, match="only takes seal and done"):
+    with pytest.raises(CaseError, match="only takes seal and done and secrets"):
         find_project("billing")
 
 

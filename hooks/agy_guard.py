@@ -25,7 +25,8 @@ KNOWN = {
     "read_file": ("Read", "Path", "file_path"),
     "write_file": ("Write", "Path", "file_path"),
     "edit_file": ("Edit", "Path", "file_path"),
-    "run_command": ("Bash", "CommandLine", "command"),
+    # agy runs its commands with PowerShell on Windows and with the system shell elsewhere
+    "run_command": ("PowerShell" if os.name == "nt" else "Bash", "CommandLine", "command"),
 }
 WRITE_HINT = re.compile(r"write|edit|replace|create|delete|remove|move|rename|generate_image|save|workflow|exec|run_"
                         r"|sed|notebook|send_command|manage_",
@@ -70,6 +71,31 @@ def path_values(args: dict) -> list[str]:
     return values
 
 
+def new_content(args: dict) -> dict:
+    """What a writing tool of agy is about to write, with the names case_guard.py uses. The arguments it does not
+    know go as one text, so that they are looked at too."""
+    def edit(e: dict) -> dict:
+        return {"old_string": e["Target"], "new_string": e["Replacement"],
+                "replace_all": bool(e.get("AllowMultiple") or e.get("ReplaceAll"))}
+    def known(e: object) -> bool:
+        return isinstance(e, dict) and isinstance(e.get("Target"), str) and isinstance(e.get("Replacement"), str)
+    if isinstance(args.get("Content"), str):
+        return {"content": args["Content"]}
+    if known(args):
+        return edit(args)
+    edits = args.get("Edits")
+    if isinstance(edits, list) and edits and all(known(e) for e in edits):
+        return {"edits": [edit(e) for e in edits]}
+    return {"raw_text": "\n".join(texts(args))}
+
+
+def texts(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [t for item in items for t in texts(item)]
+
+
 def session_folder(req: dict) -> str:
     """The CASE workspace of the session. agy's `cwd` is the first of its workspace folders, which it sorts, so with
     --add-dir it may be a repo or a temp folder: prefer the folder that holds CASE's `.agents/hooks.json`."""
@@ -109,13 +135,17 @@ def main() -> None:
             value = args.get(key)
             if not isinstance(value, str) or not value.strip():
                 answer("deny", f"the CASE guard expected '{key}' in the arguments of {name}")
-            checks.append((tool, {field: value}))
+            extra_input = new_content(args) if tool in ("Write", "Edit") else {}
+            if tool == "Write" and "content" not in extra_input:
+                tool = "Edit"
+            checks.append((tool, {field: value, **extra_input}))
         elif readonly and not READONLY_TOOL.search(name):
             answer("deny", f"{name} is not allowed in a read-only session (CASE_READONLY)")
         else:
             # Any other tool: every path-like argument must be readable, or writable when the tool writes.
             tool = "Write" if WRITE_HINT.search(name) else "Read"
-            checks += [(tool, {"file_path": v}) for v in path_values(args)]
+            found = new_content(args) if tool == "Write" else {}
+            checks += [("Edit" if found else tool, {"file_path": v, **found}) for v in path_values(args)]
             if tool == "Write" and not checks:
                 checks.append(("Write", {"file_path": cwd}))  # still subject to the read-only mode
         deadline = time.monotonic() + TOTAL_SECONDS

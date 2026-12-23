@@ -197,6 +197,7 @@ def fake_install(home, skills_src=None):
     import shutil
     install = home / ".claude" / "plugins" / "cache" / "case-local" / "case" / "0.1.0"
     shutil.copytree(skills_src or (ENGINE / "plugin" / "skills"), install / "skills")
+    shutil.copytree(ENGINE / "plugin" / "agents", install / "agents")
     write(home / ".claude" / "plugins" / "installed_plugins.json", json.dumps(
         {"version": 2, "plugins": {"case@case-local": [{"scope": "user", "installPath": str(install)}]}}))
     return install
@@ -215,7 +216,7 @@ def test_check_reports_missing_and_stale_plugin(world, capsys):
     install = fake_install(world["home"])
     assert run(capsys, "check")[0] == 0
     (install / "skills" / "pm" / "SKILL.md").write_text("old", encoding="utf-8")
-    assert "older than plugin/skills" in run(capsys, "check")[1]
+    assert "older than plugin/" in run(capsys, "check")[1]
 
 
 def test_setup_adds_marketplace_then_updates(world):

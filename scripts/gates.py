@@ -31,13 +31,16 @@ DELETED = "deleted"
 def git(repo: Path, *args: str, env: dict | None = None, stdin: str | None = None) -> str:
     """The output of a git command; a CaseError if it fails."""
     try:
-        res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                             errors="surrogateescape", timeout=60, input=stdin, env={**os.environ, **(env or {})})
+        res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=60,
+                             input=None if stdin is None else stdin.encode("utf-8", "surrogateescape"),
+                             env={**os.environ, **(env or {})})
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CaseError(f"git {args[0]} failed in {repo}: {exc}") from None
+    # Bytes, not text mode: it would change the line ends, and with them a file name that has a \r.
+    out, err = (raw.decode("utf-8", "surrogateescape") for raw in (res.stdout, res.stderr))
     if res.returncode != 0:
-        raise CaseError(f"git {args[0]} failed in {repo}: {(res.stderr or res.stdout).strip()[:300]}")
-    return res.stdout
+        raise CaseError(f"git {args[0]} failed in {repo}: {(err or out).strip()[:300]}")
+    return out
 
 
 def try_git(repo: Path, *args: str) -> str:
@@ -55,16 +58,20 @@ def empty_tree(repo: Path) -> str:
     return git(repo, "hash-object", "-t", "tree", "--stdin", stdin="").strip()
 
 
+def base_name(repo: Path, base: str | None = None) -> str | None:
+    """The branch a change is compared with: the one given, the remote's default one or the usual names."""
+    if base or (base := try_git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")):
+        return base
+    current = try_git(repo, "branch", "--show-current")
+    return next((name for name in ("origin/main", "origin/master", "main", "master", "develop")
+                 if name != current and try_git(repo, "rev-parse", "--verify", "--quiet", name)), None)
+
+
 def base_commit(repo: Path, base: str | None = None) -> str:
     """Where the change starts: the last commit shared with the base branch, or HEAD if there is no other branch."""
     if not try_git(repo, "rev-parse", "--verify", "--quiet", "HEAD"):
         return empty_tree(repo)
-    if not base:
-        base = try_git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-        current = try_git(repo, "branch", "--show-current")
-        for name in ("origin/main", "origin/master", "main", "master", "develop"):
-            if not base and name != current and try_git(repo, "rev-parse", "--verify", "--quiet", name):
-                base = name
+    base = base_name(repo, base)
     if not base:
         return git(repo, "rev-parse", "HEAD").strip()
     return git(repo, "merge-base", base, "HEAD").strip()
@@ -238,8 +245,20 @@ def _pathspecs(args: list[str], valued: set[str]) -> tuple[list[str], set[str]]:
     return paths, flags
 
 
-def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[str]]], commit: list[str]) -> str | None:
-    """Why `git commit` with these arguments, after these `git add`, would commit something no seal covers."""
+def _short(flags: set[str], letter: str) -> bool:
+    """Whether a one-letter option is given, alone or in a group (`-am`). What follows -m, -F… is its value."""
+    return any(letter in re.split(r"(?<=[mFCctS])", f[1:], maxsplit=1)[0] for f in flags if re.match(r"-[a-zA-Z]", f))
+
+
+def _long(flags: set[str], name: str, least: int) -> bool:
+    """Whether a long option is given; git also takes its first letters, `least` of them at the minimum."""
+    return any(len(f) >= least + 2 and name.startswith(f.partition("=")[0]) for f in flags if f.startswith("--"))
+
+
+def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[str]]], commit: list[str],
+                   checks: frozenset[str] = frozenset({"seal"})) -> str | None:
+    """Why `git commit` with these arguments, after these `git add`, may not run: with the `seal` gate, something no
+    seal covers; with the `secrets` gate, a secret."""
     repo = next((r for r in project.repos if is_within(folder, r.path)), None)
     if repo is None:
         return None  # not one of the project's repos
@@ -249,14 +268,22 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
     tracked = set(git(root, "ls-files", "-z", "-m", "-d").split("\0")) - {""}
     new = set(git(root, "ls-files", "-z", "-o", "--exclude-standard").split("\0")) - {""}
     named, flags = _pathspecs(commit, COMMIT_VALUE_FLAGS)
-    added = set(tracked) if "--all" in flags or any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", f) for f in flags) else set()
-    for at, args in [*adds, (folder, named)]:
-        paths, extra = _pathspecs(args, set())
-        if extra & {"-p", "--patch", "-i", "--interactive", "-e", "--edit"}:
-            return "stage part of a file in one command and commit in the next, so that the seal can be checked"
-        if extra & {"-A", "--all"} and not paths:
+    added = set(tracked) if "--all" in flags or _short(flags, "a") else set()
+    if named and not _long(flags, "--include", 3):  # `git commit <paths>` takes those paths and leaves out what is staged
+        fixed = [(folder / p).resolve() for p in named if not re.search(r"[*?\[$:]", p)]
+        if len(fixed) == len(named):
+            going = {f: c for f, c in going.items() if any(is_within((root / f).resolve(), t) for t in fixed)}
+        adds = []
+    for at, args, extra in [*((at, *_pathspecs(args, set())) for at, args in adds), (folder, named, flags)]:
+        paths, is_add = args, extra is not flags
+        if (_long(extra, "--patch", 3) or _long(extra, "--interactive", 3) or _short(extra, "p") or _short(extra, "i")
+                or is_add and (_short(extra, "e") or _long(extra, "--edit", 1))):
+            return "stage part of a file in one command and commit in the next, so that what goes in can be checked"
+        if _long(extra, "--pathspec-from-file", 6):
+            return "name the files instead of using --pathspec-from-file, so that what goes in can be checked"
+        if is_add and not paths and (_short(extra, "A") or _long(extra, "--all", 2)):
             added |= tracked | new
-        if extra & {"-u", "--update"} and not paths:
+        if is_add and not paths and (_short(extra, "u") or _long(extra, "--update", 1)):
             added |= tracked
         for p in paths:
             if re.search(r"[*?\[$:]", p):
@@ -264,10 +291,22 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
                 continue
             target = (at / p).resolve()
             added |= {f for f in tracked | new if is_within((root / f).resolve(), target)}
-    for f in added:
-        path = root / f
-        going[f] = git(root, "hash-object", f"--path={f}", str(path)).strip() if path.is_file() else DELETED
+    going |= {f: DELETED for f in added}
+    present = [f for f in sorted(added) if (root / f).is_file()]
+    odd = [f for f in present if f.startswith('"') or re.search(r"[\r\n]", f)]  # --stdin-paths misreads these names
+    going |= {f: git(root, "hash-object", "--", f).strip() for f in odd}
+    if present := [f for f in present if f not in odd]:  # one call: a process per file would take minutes with thousands
+        hashes = git(root, "hash-object", "--stdin-paths", stdin="".join(f"{f}\n" for f in present)).split()
+        going |= dict(zip(present, hashes, strict=True))
     if not going:
+        return None
+    if "secrets" in checks:
+        import leaks
+        found = [f for f in leaks.scan(root, head, going, cached=set(going) - added) if f[3]]
+        if found:
+            return ("it would commit a secret: " + "; ".join(leaks.describe(found, 5)) + ". Take it out or, if it is "
+                    f"not a real one, ask the user to mark its line with `{leaks.ALLOW}`")
+    if "seal" not in checks:
         return None
     best = sorted(going)
     folder_of_seals = project.dir / RECORDS / "seals"
@@ -279,7 +318,8 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
                 return None
             best = min(best, missing, key=len)
     shown = ", ".join(best[:5]) + (f" and {len(best) - 5} more" if len(best) > 5 else "")
-    return f"no review seal covers this content: {shown}"
+    return (f"no review seal covers this content: {shown}. Have the change reviewed and sealed "
+            "(case.py seal --task <ID>)")
 
 
 # --- acceptance --------------------------------------------------------------------------------------

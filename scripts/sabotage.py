@@ -97,7 +97,11 @@ def faults(source: bytes, path: str, lines: set[int] | None) -> list[Fault]:
                     swap(left, right, *COMPARE[type(op)])
         elif isinstance(node, ast.BoolOp):
             old, new = ("and", "or") if isinstance(node.op, ast.And) else ("or", "and")
-            swap(node.values[0], node.values[1], old, new)
+            for left, right in zip(node.values, node.values[1:]):
+                swap(left, right, old, new)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            a, b = span(node)
+            add(node.lineno, a, b, b"(" + source[a + 3:b].strip() + b")", "`not` removed")
         elif isinstance(node, ast.BinOp) and type(node.op) in ARITHMETIC:
             swap(node.left, node.right, *ARITHMETIC[type(node.op)])
         elif isinstance(node, (ast.If, ast.While)):
@@ -153,9 +157,22 @@ def command_for_copy(command: str, repo: Path) -> str:
     return command
 
 
-def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: float = 90) -> tuple[int, str]:
-    """(0 every fault was noticed | 1 some were not | 2 nothing could be proved, report)."""
-    if not repo.test_command:
+def stop_at_first(command: str) -> str:
+    """pytest with -x: one failing test is enough to know that a fault was noticed."""
+    m = re.match(r"\s*(?:\"[^\"]+\"|\S+)(?:\s+-m\s+pytest)?(?=\s|$)", command)
+    first = m.group().strip() if m else ""
+    is_pytest = bool(re.search(r"(^|[/\\\"])(pytest|py\.test)(\.exe)?\"?$|\s-m\s+pytest$", first))
+    if not is_pytest or re.search(r"[|&;<>]|\s(-x|--exitfirst|--maxfail)\b", command):
+        return command
+    return f"{first} -x{command[m.end():]}"
+
+
+def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: float = 90,
+             tests: str | None = None) -> tuple[int, str]:
+    """(0 every fault was noticed | 1 some were not | 2 nothing could be proved, report).
+
+    `tests`: a command for a part of the tests, when the whole `test_command` is too slow for this."""
+    if not tests and not repo.test_command:
         raise CaseError(f"repo '{repo.name}' has no test_command in project.toml")
     began = time.monotonic()
     root = top_folder(repo.path)
@@ -174,7 +191,7 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
         where = copy / repo.path.resolve().relative_to(root)
         # Without .pyc files Python cannot reuse the previous version of a file altered within the same second.
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        command = command_for_copy(repo.test_command, repo.path)
+        command = stop_at_first(command_for_copy(tests or repo.test_command, repo.path))
         t0 = time.monotonic()
         code = run_quietly(command, where, seconds, env)
         if code != 0:
@@ -222,6 +239,8 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
     total = sum(len(g) for g in groups.values())
     lines = [f"{tried} fault(s) tried of {total} possible in '{repo.name}': {tried - len(survived)} noticed by the "
              f"tests, {len(survived)} not"]
+    if tests:
+        lines.append(f"Only with these tests: {tests}")
     if survived:
         lines += ["The tests still pass with these faults:", *survived]
     if unused:

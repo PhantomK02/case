@@ -282,6 +282,9 @@ SEARCHERS = {"grep", "egrep", "fgrep", "rg", "sed", "gsed", "awk", "gawk"}
 SEARCH_VALUE_FLAGS = {"-A", "-B", "-C", "-m", "-g", "-t", "-F", "-v", "--include", "--exclude", "--exclude-dir",
                       "--glob", "--type", "-d"}
 MESSAGE_FLAGS = {"-m", "-am", "--message", "--title", "--body", "--notes", "-t", "-b"}
+# Short names that only PowerShell has. With their full name, the guard knows them.
+PS_ALIASES = {"ri": "remove-item", "ni": "new-item", "mi": "move-item", "cpi": "copy-item", "rni": "rename-item",
+              "sc": "set-content", "ac": "add-content", "clc": "clear-content", "tee-object": "tee"}
 FETCHERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "start-bitstransfer"}
 
 
@@ -302,6 +305,8 @@ def head(cmd: Command) -> int:
 def runner(cmd: Command) -> tuple[int, str]:
     """The first shell or interpreter among the words that are not text, or (-1, "")."""
     for i, w in enumerate(cmd.words):
+        if w.text == "." and i != head(cmd):  # the current folder, not the command that runs a script
+            continue
         if w.kind != "text" and base(w.text) in SHELLS | INTERPRETERS:
             return i, base(w.text)
     return -1, ""
@@ -329,6 +334,11 @@ def _classify_command(cmd: Command) -> None:
                 words[i].kind = "text"
     elif name in SEARCHERS:
         _classify_search(name, words, h)
+    elif name == "find":  # what -exec runs is a command of its own
+        for i in args:
+            if words[i].text in ("-exec", "-execdir", "-ok", "-okdir"):
+                end = next((n for n in range(i + 1, len(words)) if words[n].text in (";", "+")), len(words))
+                _classify_command(Command(words=words[i + 1:end]))
     elif name in ("select-string", "sls"):
         for i in args:
             if words[i].text.lower() == "-pattern":
@@ -383,6 +393,8 @@ def read(text: str, powershell: bool = False) -> list[Command]:
     commands = _Reader(text.replace("\r\n", "\n"), powershell, [0]).commands()
     every = flatten(commands)
     for cmd in every:
+        if powershell and (h := head(cmd)) < len(cmd.words):
+            cmd.words[h].text = PS_ALIASES.get(cmd.words[h].text.lower(), cmd.words[h].text)
         _classify_command(cmd)
         if powershell:  # `10 / 2` is a division, `ls /` is a folder
             for before, w, _ in zip(cmd.words, cmd.words[1:], cmd.words[2:]):

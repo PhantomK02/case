@@ -82,7 +82,8 @@ Once, right after `case.py project new` created the folder (`project.md` still h
 5. Show the user the goal, scope and acceptance criteria, and wait for their review **before** delegating.
 
 **Ready** (to move to `in_progress`): context, goal, scope and criteria are complete; for code, also the
-technical spec, how to verify it, `repo` and `branch`.
+technical spec, how to verify it, `repo` and `branch`. For code, delegate the branch to `git-manager` first
+(`<ID> — create the branch`) and then check with `python "$CASE_HOME/scripts/case.py" ready --task <ID>` (exit 0).
 
 ### Update a task
 
@@ -111,7 +112,7 @@ technical spec, how to verify it, `repo` and `branch`.
 | Latency and cloud/LLM cost audit (on demand) | `optimizer` | `— latency/cost audit of <scope>; report in research/` |
 | HTML presentation, visual report, Word/PDF or diagram | `html-designer` | `<ID> — <what>; output in <path>` |
 
-Typical code flow: task → user reviews the spec → `developer` → `code-reviewer` → PM moves the task to
+Typical code flow: task → user reviews the spec → `git-manager` creates the branch → `developer` → `code-reviewer` → PM moves the task to
 `review` with the evidence → `git-manager` → journal entry and checks. If the review requests changes, the
 blockers go back to `developer` once; if they remain after that, show them to the user.
 

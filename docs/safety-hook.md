@@ -63,15 +63,25 @@ The rule does not see text that the command only carries, such as a commit messa
 
 ### Gates
 
-Two optional checks, off by default: `git commit` only with a valid review seal, and `done` only by you. Regardless of
-them, an agent cannot run `case.py accept`. See [verification.md](verification.md#the-gates).
+Three optional checks, off by default: `git commit` only with a valid review seal, `done` only by you, and no secrets
+opened or committed. Regardless of them, an agent cannot run `case.py accept`. See
+[verification.md](verification.md#the-gates).
+
+### Agents that only report
+
+The plugin brings `code-reviewer`, `refuter` and `red-team` also as Claude Code subagents (`plugin/agents/`), without
+editing tools; `red-team` has no shell either. For them the hook refuses writes outside the temporary folder, also from
+the shell, except the refuter's `research/*-refutation.md`, and a reviewer cannot seal its own review. The tests that a
+reviewer runs are programs, so they can still write. If a skill with the same name is loaded in the main session or in
+Antigravity, this does not apply: Claude Code only names the agent for subagents.
 
 ## How it reads a command
 
 `hooks/shell_reader.py` splits a Bash or PowerShell command into simple commands and tells apart words, commit
 messages, search patterns, heredocs, inline code and nested commands. It follows `cd`, simple variables and `$(…)`.
 A command it cannot read, for example one with an unclosed quote, gets a stricter search over its whole text, which
-may block something harmless. If the hook itself fails, the call is blocked.
+may block something harmless. If the hook itself fails or takes more than 20 seconds, the call is blocked. This needs Claude
+Code 2.1.295 or later; before it, the call goes ahead.
 
 [`tests/guard_corpus.py`](../tests/guard_corpus.py) lists what must pass and what must not. If the hook blocks
 something legitimate, add the command there, together with the dangerous command that looks most like it.
@@ -88,13 +98,12 @@ isolation use a container, a virtual machine or a separate user account.
 - **Paths built on the fly** (joined, encoded, read from a file) are not seen.
 - **Reading outside from the shell.** `cat /somewhere/file` is allowed unless it belongs to another project. The file
   tools do block it.
-- **Secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The `Read` tool, `grep` and
-  programs can still open an `.env` of the project.
+- **Without the `secrets` gate, secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The
+  `Read` tool and `grep` can still open an `.env` of the project, and programs can in any case.
 - **A download saved first and run later** (`curl -o x.sh …`, then `bash x.sh`) is not detected.
 - **Other destructive git commands** (`reset --hard`, `clean`, deleting branches) are only forbidden by instructions.
   Add a `deny` rule to enforce it.
 - **Tools it is not called for:** in Claude Code, web tools, MCP servers and background monitors.
-- **Time.** The hook has 10 seconds; after that Claude Code lets the call through.
 - **Sessions in the engine folder.** Opened there without `CASE_PROJECT`, to develop CASE, a session is not limited:
   neither the project boundaries nor the list of blocked commands apply. Use project folders for everyday work.
 - **Sessions outside a CASE folder** do not have the hook.
@@ -108,6 +117,6 @@ isolation use a container, a virtual machine or a separate user account.
 | Agents not running `case.py accept`; with the `done` gate, not closing a task | `done` is decided by you, without the `done` gate |
 | With the `seal` gate, committing only sealed code | Whether the review behind a seal was good |
 | The project's `deny` rules | Rules with `level = "warn"` or without `deny` |
-| Gemini reviewers: no writing and no shell | `red-team` and reviewers on the session's own model being read-only |
+| Gemini reviewers: no writing and no shell; reviewers launched as `case:…` subagents: no writing | Reviewers whose skill is loaded in the main session being read-only |
 | Format of tasks and projects, when `case.py check` runs | Two rounds of refutation at most |
 | | Asking before spending on paid model calls |

@@ -72,9 +72,9 @@ dossiers, or when the user says so.
    - Exit 3 (no `[gemini]` in `config.toml`, no `agy`, quota or error): say so in one line and launch the refuter
      on your own model as below.
 <!-- solo-claude:launch-refuter -->
-   Use the `Agent` tool (type `general-purpose`) so that it reviews with a clean context, described as
-   `<ID> — refutation round N`, with this prompt:
-   `Act as the refuter: read $CASE_HOME/plugin/skills/refuter/SKILL.md and follow it for <refutation file>, round N. Return the count per verdict, the main refutations and, in round 2, the verdict.`
+   Use the `Agent` tool (type `case:refuter`) so that it reviews with a clean context and can write only in the
+   refutation file, described as `<ID> — refutation round N`, with this prompt:
+   `Refute <refutation file>, round N. Return the count per verdict, the main refutations and, in round 2, the verdict.`
    If you are already a subagent and cannot launch it, hand the Case back to your caller to launch it.
 <!-- /solo-claude:launch-refuter -->
 3. **If nothing falls**, there is no round 2: go to step 6.

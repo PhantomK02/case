@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
-    ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
+    AGENTS, ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
     clear_live_status, find_project, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
     write_live_status,
 )
@@ -191,6 +191,13 @@ MARKETPLACE = "case-local"
 PLUGIN_SKILLS = ENGINE / "plugin" / "skills"
 
 
+def hook_settings(command: str) -> dict:
+    """The safety hook. If it breaks or takes too long the call is blocked: without `onFailure` (Claude Code 2.1.295
+    or later) it would go ahead."""
+    return {"PreToolUse": [{"matcher": HOOK_MATCHER, "hooks": [
+        {"type": "command", "command": command, "timeout": 20, "onFailure": "block"}]}]}
+
+
 def settings_for(project: Project) -> dict:
     hook = ENGINE / "hooks" / "case_guard.py"
     shared = [str(s.path) for s in load_shared()]
@@ -201,8 +208,7 @@ def settings_for(project: Project) -> dict:
         "permissions": {"additionalDirectories": list(dict.fromkeys([str(r.path) for r in project.repos] + [str(ENGINE)]
                                                                     + shared))},
         "enabledPlugins": {PLUGIN_ID: True},
-        "hooks": {"PreToolUse": [{"matcher": HOOK_MATCHER, "hooks": [
-            {"type": "command", "command": f'python "{hook}"', "timeout": 10}]}]},
+        "hooks": hook_settings(f'python "{hook}"'),
     }
 
 
@@ -235,8 +241,8 @@ def plugin_problem() -> str | None:
     installed = plugin_install_path()
     if installed is None or not installed.is_dir():
         return "the case plugin is not installed; run case.py setup"
-    if _tree_digest(installed / "skills") != _tree_digest(PLUGIN_SKILLS):
-        return "the installed case plugin is older than plugin/skills; bump its version and run case.py setup"
+    if any(_tree_digest(installed / part) != _tree_digest(PLUGIN_SKILLS.parent / part) for part in ("skills", "agents")):
+        return "the installed case plugin is older than plugin/; bump its version and run case.py setup"
     return None
 
 
@@ -415,8 +421,7 @@ def hub_settings(vaults: list[Vault]) -> dict:
         "env": {"CASE_HUB": "1", "CASE_HOME": str(ENGINE)},
         "permissions": {"additionalDirectories": [str(v.path) for v in vaults] + [str(s.path) for s in load_shared()]},
         "enabledPlugins": {PLUGIN_ID: True},
-        "hooks": {"PreToolUse": [{"matcher": HOOK_MATCHER, "hooks": [
-            {"type": "command", "command": f'python "{hook}" --hub', "timeout": 10}]}]},
+        "hooks": hook_settings(f'python "{hook}" --hub'),
     }
 
 
@@ -479,7 +484,8 @@ def new_project(vaults: list[Vault], slug: str, vault_id: str, name: str, prefix
         '# [[rules]]\n# text = "No push except for production deploys"\n# level = "block"\n'
         '# deny = [\'\\bgit\\b[^|;&]*\\bpush\\b\']\n\n'
         '# [gates]\n# seal = true    # git commit needs a valid review seal\n'
-        '# done = true    # only you move a task to done, with case.py accept\n', encoding="utf-8")
+        '# done = true    # only you move a task to done, with case.py accept\n'
+        '# secrets = true # agents do not open .env and key files, and no commit carries a secret\n', encoding="utf-8")
     today = datetime.now().date().isoformat()
     template = read_text(TEMPLATES / "project.md")
     (folder / "project.md").write_text(
@@ -516,6 +522,7 @@ def task_problems(project: Project) -> list[str]:
     problems = []
     folder = project.dir / "tasks"
     ids: dict[str, str] = {}
+    listed = listed_states(project)
     for f in sorted(folder.glob("*.md")) if folder.is_dir() else []:
         fm = parse_frontmatter(read_text(f))
         where = f"{project.slug}: tasks/{f.name}"
@@ -542,7 +549,26 @@ def task_problems(project: Project) -> list[str]:
         repo = fm.get("repo", "")
         if repo and repo not in {r.name for r in project.repos}:
             problems.append(f"{where}: repo '{repo}' is not in project.toml")
+        if fm.get("status") not in ("backlog", "in_progress", "blocked", "review"):
+            continue  # closed tasks keep what was true in their day
+        if fm.get("agent") and fm["agent"] not in AGENTS:
+            problems.append(f"{where}: agent '{fm['agent']}' is not one of {', '.join(AGENTS)}")
+        if listed is not None and tid not in listed:
+            problems.append(f"{where}: it is not in the tasks table of project.md")
+        elif listed is not None and listed.get(tid) and fm["status"] not in listed[tid]:
+            problems.append(f"{where}: it is '{fm['status']}', but project.md says '{sorted(listed[tid])[0]}'")
     return problems
+
+
+def listed_states(project: Project) -> dict[str, set[str]] | None:
+    """{task ID: states written in its row} from the tables of project.md; None if there is no such file."""
+    index = project.dir / "project.md"
+    rows: dict[str, set[str]] = {}
+    for line in read_text(index).split("\n") if index.is_file() else []:
+        cells = [c.strip().strip("`*").lower() for c in line.strip().strip("|").split("|")] if line.lstrip().startswith("|") else []
+        if cells and (m := re.search(rf"\b{re.escape(project.prefix)}-\d{{3,}}\b", cells[0], re.I)):
+            rows.setdefault(m.group().upper(), set()).update(c for c in cells[1:] if c in TASK_STATUSES)
+    return rows if index.is_file() else None
 
 
 # --- verify ------------------------------------------------------------------------------------------
@@ -635,9 +661,7 @@ def check(vaults: list[Vault], only: str | None = None) -> list[str]:
         agy = p.dir / ".agents" / "hooks.json"
         skills = p.dir / ".agents" / "skills.json"
         gmd = p.dir / "GEMINI.md"
-        if (not settings.exists() or json.loads(settings.read_text(encoding="utf-8")) != settings_for(p)
-                or not agy.exists() or json.loads(agy.read_text(encoding="utf-8")) != agy_hooks()
-                or not skills.exists() or json.loads(skills.read_text(encoding="utf-8")) != agy_skills()
+        if (_read_json(settings) != settings_for(p) or _read_json(agy) != agy_hooks() or _read_json(skills) != agy_skills()
                 or not gmd.exists() or (GEMINI_MARK in read_text(gmd) and read_text(gmd) != gemini_md_for(p))):
             problems.append(f"[{p.vault.id}] {p.slug}: workspace out of date; run case.py sync --project {p.slug}")
     plugin = plugin_problem()
@@ -722,6 +746,7 @@ def agy_command() -> list[str] | None:
 
 
 CONTEXT_LIMIT = 120_000  # characters per section of the review context
+NEW_FILE_LIMIT = 30_000  # bytes of each new file in it
 
 
 def git_out(repo: Path, *args: str) -> str:
@@ -734,16 +759,6 @@ def git_out(repo: Path, *args: str) -> str:
     return res.stdout if res.returncode == 0 else ""
 
 
-def default_base(repo: Path, head: str | None) -> str | None:
-    origin = git_out(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
-    if origin:
-        return origin
-    for name in ("main", "master", "develop"):
-        if name != head and git_out(repo, "rev-parse", "--verify", "--quiet", name).strip():
-            return name
-    return None
-
-
 def _capped(text: str) -> str:
     text = text.strip() or "(empty)"
     if len(text) > CONTEXT_LIMIT:
@@ -751,8 +766,31 @@ def _capped(text: str) -> str:
     return text
 
 
-def review_context(project: Project, task_id: str, base: str | None = None) -> str:
+def new_files(repo: Path) -> str:
+    """The content of the files git does not track yet: `git diff` does not show them, and the seal covers them."""
+    from leaks import is_secret_file
+    parts = []
+    for name in sorted(n for n in git_out(repo, "ls-files", "-z", "-o", "--exclude-standard").split("\0") if n):
+        path = repo / name
+        if is_secret_file(name):
+            parts.append(f"--- {name} (not shown: this kind of file holds secrets)")
+        elif path.is_symlink() or not path.is_file():
+            parts.append(f"--- {name} (not a regular file)")
+        else:
+            with open(path, "rb") as f:
+                data = f.read(NEW_FILE_LIMIT + 1)
+            size = path.stat().st_size
+            if b"\0" in data:
+                parts.append(f"--- {name} (binary, {size} bytes)")
+            else:
+                cut = f"\n… (cut: {size} bytes; read the file for the rest)" if size > NEW_FILE_LIMIT else ""
+                parts.append(f"--- {name}\n" + data[:NEW_FILE_LIMIT].decode("utf-8", "replace") + cut)
+    return "\n".join(parts)
+
+
+def review_context(project: Project, task_id: str, base: str | None = None, tests: bool = True) -> str:
     """What a reviewer without a shell needs about a task's change: diff, commits, uncommitted work and tests."""
+    import gates
     files = sorted((project.dir / "tasks").glob(f"{task_id}-*.md")) + sorted((project.dir / "tasks").glob(f"{task_id}.md"))
     if not files:
         raise CaseError(f"unknown task {task_id} in project '{project.slug}'")
@@ -762,11 +800,12 @@ def review_context(project: Project, task_id: str, base: str | None = None) -> s
     if not repos:
         raise CaseError(f"task {task_id} names no repo of project '{project.slug}' (field repo)")
     repo = repos[0]
+    if not repo.path.is_dir():
+        raise CaseError(f"repo '{repo.name}' not found at {repo.path}")
     head = str(fm.get("branch") or "") or git_branch(repo.path) or "HEAD"
-    base = base or default_base(repo.path, head)
+    base = gates.base_name(repo.path, base)
     seal_note = []
     try:  # taken before the tests run, so that the seal can only cover what is shown here
-        import gates
         start, changed = gates.current_state(project, task_id, repo, base)
         mark = gates.fingerprint(start, changed)
         seal_note = [f"## Fingerprint of the reviewed code\n\n`{mark}`: copy it in your answer, next to the verdict."]
@@ -778,8 +817,12 @@ def review_context(project: Project, task_id: str, base: str | None = None) -> s
         lines.append("## Commits (git log base..head)\n\n```text\n" + _capped(git_out(repo.path, "log", "--oneline", "-50", f"{base}..{head}")) + "\n```")
         lines.append("## Committed change (git diff base...head)\n\n```diff\n" + _capped(git_out(repo.path, "diff", f"{base}...{head}")) + "\n```")
     lines.append("## Uncommitted work (git status --short; git diff HEAD)\n\n```text\n" + _capped(git_out(repo.path, "status", "--short")) + "\n```\n\n```diff\n" + _capped(git_out(repo.path, "diff", "HEAD")) + "\n```")
-    code, out = verify(project, task_id)
+    if fresh := new_files(repo.path):
+        lines.append("## New files, not yet in git\n\n````text\n" + _capped(fresh) + "\n````")
     lines += seal_note
+    if not tests:
+        return "\n\n".join(lines)
+    code, out = verify(project, task_id)
     lines.append(f"## Tests (case.py verify, exit {code})\n\n```text\n" + _capped(out) + "\n```")
     return "\n\n".join(lines)
 
@@ -994,6 +1037,18 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
         command.add_argument("--repo", help="default: the task's repo")
         command.add_argument("--base", help="base branch (default: origin/HEAD, main, master or develop)")
+    sb.add_argument("--tests", metavar="COMMAND", help="run only these tests instead of the repo's test_command")
+    rd = sub.add_parser("ready", help="is a code task complete enough to implement it? (exit 0: yes)")
+    pf = sub.add_parser("preflight", help="before a commit: identity, branch, secrets and seal of a task's change")
+    pf.add_argument("--repo", help="default: the task's repo")
+    pf.add_argument("--base", help="base branch (default: origin/HEAD, main, master or develop)")
+    for command in (rd, pf):
+        command.add_argument("--task", required=True)
+        command.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
+    sc = sub.add_parser("secrets", help="look for secrets in the last commits of the project's repos (never prints them)")
+    sc.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
+    sc.add_argument("--repo", help="only this repo (default: all of them)")
+    sc.add_argument("--commits", type=int, default=50, help="how many, counting every branch (default 50)")
     dm = sub.add_parser("demo", help="see the checks work on a made-up project, in a temporary folder (no model)")
     dm.add_argument("--pause", type=float, default=0, metavar="SECONDS", help="wait after each answer, to read or record it")
     dm.add_argument("--keep", action="store_true", help="do not delete the temporary folder")
@@ -1056,7 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
             project = pick_project(vaults, a.project)
             brief = Path(a.brief_file).read_text(encoding="utf-8") if a.brief_file else (a.brief or "")
             if a.task:
-                brief = (brief or f"Review task {a.task}.") + "\n\n" + review_context(project, a.task, a.base)
+                brief = (brief or f"Review task {a.task}.") + "\n\n" + review_context(project, a.task, a.base, tests=a.role != "red_team")
             if not brief.strip():
                 raise CaseError("give --brief, --brief-file or --task")
             attach = [Path(f) for f in a.attach]
@@ -1114,9 +1169,35 @@ def main(argv: list[str] | None = None) -> int:
             import gates
             import sabotage
             repo, _ = gates.task_repo(pick_project(vaults, a.project), a.task, a.repo)
-            code, text = sabotage.sabotage(repo, a.base, max(1, a.max), a.seconds)
+            code, text = sabotage.sabotage(repo, a.base, max(1, a.max), a.seconds, a.tests)
             print(text)
             return code
+        if a.cmd == "ready":
+            import preflight
+            missing = preflight.ready(pick_project(vaults, a.project), a.task)
+            print("\n".join([f"{a.task}: not ready", *(f"  {m}" for m in missing)]) if missing else f"{a.task}: ready")
+            return 1 if missing else 0
+        if a.cmd == "preflight":
+            import preflight
+            stops, notes = preflight.preflight(pick_project(vaults, a.project), a.task, a.repo, a.base)
+            for line in [*(f"STOP {s}" for s in stops), *(f"look {n}" for n in notes)]:
+                print(line)
+            print(f"{a.task}: " + ("do not commit yet" if stops else "ready to commit"))
+            return 1 if stops else 0
+        if a.cmd == "secrets":
+            import gates
+            import leaks
+            project, total = pick_project(vaults, a.project), 0
+            repos = [r for r in project.repos if a.repo in (None, r.name)]
+            if a.repo and not repos:
+                raise CaseError(f"no repo '{a.repo}' in {project.slug}: {', '.join(r.name for r in project.repos) or 'none'}")
+            for r in repos:
+                found = leaks.scan_history(gates.top_folder(r.path), max(1, a.commits))
+                total += len(found)
+                for line in leaks.describe(found, 50):
+                    print(f"{r.name}: {line}")
+            print(f"{total} possible secret(s) in the last {max(1, a.commits)} commits of each repo")
+            return 1 if total else 0
         if a.cmd == "seal":
             import gates
             project = pick_project(vaults, a.project)

@@ -26,11 +26,14 @@ Not for: general repo discovery without a latency/cost goal (`researcher`), impl
 
 1. **Measured baseline first.** No optimisation proposal without a measured baseline (command, environment, numbers).
    If you cannot measure yet, put the item under **Candidates to measure** with the exact measurement plan — never
-   as a ready recommendation.
+   as a ready recommendation. Measure **at least 5 times**, after a warm-up run, and give the median and the range
+   (minimum to maximum), on the same machine and with the same input as the later measurement. A cost worked out from
+   counts and prices needs no repetitions.
 2. **Written ROI calculation.** Every proposal shows the math: estimated latency saved (ms / %) or cost saved
    (€/month, with volume × unit price) against the complexity and effort of implementing and maintaining it.
 3. **Before/after acceptance criterion.** Every proposed task includes the exact measurement command and target
-   metric that proves the improvement after `developer` implements it.
+   metric that proves the improvement after `developer` implements it. If the ranges of before and after overlap, the
+   improvement is not proved. The result after the change is added to the report, also when it is worse.
 
 ## Two model families (cross-family by default)
 

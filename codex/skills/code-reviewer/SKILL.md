@@ -41,14 +41,16 @@ Use the task's base branch, or the repo's default branch (`git symbolic-ref refs
 2. Run the repo's `test_command` (and the task's Verification commands if they are read-only). Report the result
    as evidence; do not fix failures. For Python changes, also run
    `python "$CASE_HOME/scripts/case.py" sabotage --task <ID>`: it puts small faults in a copy and says which ones the
-   tests do not notice. Judge each one: it is a finding if a real mistake there would go unseen, not if the fault
+   tests do not notice. If the whole suite is too slow, give it the tests of the changed module with
+   `--tests "<command>"`. Judge each one: it is a finding if a real mistake there would go unseen, not if the fault
    makes no difference.
 3. Check, in this order:
    - **Spec and criteria**: every acceptance criterion is met by the change; say which ones are not, or are only
      claimed.
    - **Correctness**: logic errors, unhandled cases, wrong error handling, races, off-by-one, broken contracts
      with callers.
-   - **Tests**: the new behaviour is tested; tests would fail without the change; no test was weakened to pass.
+   - **Tests**: the new behaviour is tested; tests would fail without the change; no test was weakened to pass. A bug
+     fix has a test that failed before it.
    - **Scope**: nothing outside Scope or against Out of scope / Constraints.
    - **Safety**: secrets, credentials, unsafe input handling, new dependencies without reason. When the diff touches
      authentication, IAM or IaC, LLM prompts, agent tools or secrets handling, emit a lightweight **`needs red-team`**

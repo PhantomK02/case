@@ -36,13 +36,15 @@ The session works on one project: the current folder.
 ### Before starting
 
 1. Read the inputs above, nothing more.
-2. Check that the task is **Ready**: spec, verification, `repo` and `branch` are set, and nothing important is
-   ambiguous. If not, **stop** and say what is missing in one block. Do not fill gaps with guesses.
-3. In the repo, check `git status` and `git branch --show-current`. If the repo is not on the task's `branch`,
-   stop and ask: switching branches is `git-manager`'s job.
+2. Check that the task is **Ready**: `python "$CASE_HOME/scripts/case.py" ready --task <ID>` looks at its fields,
+   branch and open questions; you judge whether the spec is clear. If not, **stop** and say what is missing in one
+   block. Do not fill gaps with guesses. Creating or switching the branch is `git-manager`'s job.
+3. In the repo, check `git status`: changes that are not from this task belong to someone else.
 
 ### While implementing
 
+- **Fixing a bug starts with a test that fails because of it.** See it fail, then fix the code. If it cannot be
+  tested here, say why.
 - Follow the repo's style, structure and conventions; reuse what already exists.
 - Respect Out of scope and Constraints. Anything worth doing that you notice on the way is noted as a proposal,
   not done.

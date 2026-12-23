@@ -17,7 +17,7 @@ refuter_model: ""
 What repo, module, IaC, prompts or runtime was audited, and at which commit or snapshot.
 
 - For `red-team`: attack surface in scope and out of scope (read-only static analysis; no live attacks).
-- For `optimizer`: measured baseline (command, environment, latency/cost numbers). Without a baseline, list only
+- For `optimizer`: measured baseline (command, environment, number of runs, median and range). Without a baseline, list only
   **Candidates to measure** and the measurement plan (with cost estimate if paid).
 
 ## Summary
@@ -26,9 +26,11 @@ What repo, module, IaC, prompts or runtime was audited, and at which commit or s
 
 ## Findings
 
-| # | Severity / ROI | Location | Finding | Evidence (PoC spec / measurement) | Refutation |
-|---|---|---|---|---|---|
-| 1 | | `path:line` | | | |
+State: `open`, `fixed` (checked again, with date and evidence) or `accepted` (the user keeps the risk, and why).
+
+| # | Severity / ROI | State | Location | Finding | Evidence (PoC spec / measurement) | Refutation |
+|---|---|---|---|---|---|---|
+| 1 | | open | `path:line` | | | |
 
 ### 1. Finding title
 
@@ -36,7 +38,7 @@ What repo, module, IaC, prompts or runtime was audited, and at which commit or s
 - **Evidence:** exact `path:line`, config, prompt or measurement command and output. Never copy secret values (name, file, line and type only).
 - **PoC test spec / Before-and-after verification:**
   - `red-team`: concrete regression test spec (steps, malicious input, expected result, mocks only, no network).
-  - `optimizer`: exact before/after measurement command and target metric as acceptance criterion.
+  - `optimizer`: exact before/after measurement command and target metric as acceptance criterion; later, the result.
 - **Proposed task:** one-line task title for `pm` if the user accepts it (do not create the task here).
 
 ## Candidates to measure (optimizer only)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -64,6 +65,23 @@ CONTENT_WORDS = {"tee", "out-file", "set-content", "add-content"}  # through a p
 GIT_FILE_VERBS = {"checkout", "restore", "reset", "mv", "rm"}
 GIT_WRITES = GIT_FILE_VERBS | {"add", "commit", "switch", "merge", "rebase", "pull", "clean", "apply", "cherry-pick",
                                "revert", "am"}
+# Global options of git that take their value as a separate word. The last ones change which repo a commit goes to.
+GIT_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
+GIT_ELSEWHERE = {"--git-dir", "--work-tree", "--namespace"}
+GIT_LOOKS = {"status", "diff", "log", "show", "branch", "rev-parse"}
+# Subagents of the plugin that only report. Claude Code names them in `agent_type`; in the main session or in
+# Antigravity nothing tells which skill is acting.
+REVIEWERS = {"case:code-reviewer", "case:refuter", "case:red-team"}
+REVIEWER_GIT = GIT_LOOKS | {"blame", "cat-file", "check-ignore", "describe", "diff-files", "diff-index", "diff-tree", "for-each-ref",
+                            "grep", "ls-files", "ls-tree", "merge-base", "name-rev", "range-diff", "rev-list", "shortlog", "version"}
+REVIEWER_WORDS = {"ln", "dd", "patch", "unlink", "chmod", "chown", "install", "shred", "-delete", "-fprint", "-fprintf"}
+REVIEWER_REASON = "this agent only reports: it writes nothing but temporary files. Put it in your answer instead"
+SELF_SEAL = re.compile(r"case\.py\b.*\bseal\b.*--app", re.I)
+SECRET_REASON = "it holds secrets, and this project keeps them from agents ([gates] secrets). Ask the user what you need to know"
+# Commands that print what is in a file.
+SHOWS = {"cat", "type", "get-content", "gc", "bat", "less", "more", "head", "tail", "nl", "tac", "grep", "egrep", "fgrep",
+         "rg", "select-string", "sls", "findstr", "sed", "awk", "gawk", "cut", "sort", "uniq", "strings", "xxd", "od",
+         "hexdump", "base64", "diff", "jq", "yq", "cp", "copy", "copy-item", "mv", "move", "move-item"}
 ACCEPT = re.compile(r"case\.py[\"',\s]+accept\b", re.I)
 HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
 CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
@@ -127,6 +145,50 @@ def expand(text: str, variables: dict[str, str]) -> str:
             found = os.path.expanduser("~")
         return m.group() if found is None else found
     return re.sub(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%", value, text, flags=re.I)
+
+
+def git_call(words: list[str], at: Path) -> tuple[str, list[str], Path, set[str]] | None:
+    """(verb, its arguments, folder it runs in, global options given) of a git command, or None if it is not one."""
+    i = next((n for n, t in enumerate(words) if sh.base(t) == "git"), -1)
+    if i < 0:
+        return None
+    folder, given = at, {m.group(1) for w in words[:i] if (m := re.match(r"^(GIT_\w+)=", w))}
+    i += 1
+    while i < len(words) and words[i].startswith("-"):
+        flag, joined, value = words[i].partition("=")
+        separate = flag in GIT_VALUE_FLAGS and not joined
+        if separate:
+            value = words[i + 1] if i + 1 < len(words) else ""
+        if flag in ("-C", "--work-tree") and value:
+            folder = resolve(value, folder)
+        given.add("alias" if flag in ("-c", "--config-env") and value.lower().startswith("alias.") else flag)
+        i += 2 if separate else 1
+    return (words[i] if i < len(words) else ""), words[i + 1:], folder, given
+
+
+def find_runs(c) -> list[str]:
+    """What `find … -exec <command> {} ;` runs, as one command per folder it starts from, with that folder for `{}`."""
+    words = [w.text for w in c.words]
+    h = sh.head(c)
+    if h >= len(words) or sh.base(words[h]) != "find":
+        return []
+    starts = []
+    for w in words[h + 1:]:
+        if w.startswith("-") or w in ("(", "!"):
+            break
+        starts.append(w)
+    runs, inside = [], None
+    for w in words[h + 1:]:
+        if inside is None:
+            inside = [] if w in ("-exec", "-execdir", "-ok", "-okdir") else None
+        elif w in (";", "+", "\\;"):
+            runs.append(inside)
+            inside = None
+        else:
+            inside.append(w)
+    runs += [inside] if inside else []
+    return [" ".join(shlex.quote(w.replace("{}", start.rstrip("/") + "/_")) for w in run)
+            for run in runs for start in starts or ["."]]
 
 
 def session_output(req: dict) -> list[Path]:
@@ -220,6 +282,9 @@ def main() -> None:
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
                      project.dir / "GEMINI.md", project.dir / "project.toml", project.dir / ".case"]
+    reviewer = str(req.get("agent_type") or "") if project else ""
+    if reviewer not in REVIEWERS:
+        reviewer = ""
     read_roots += session_output(req)
     # A shell `cd` moves the session's folder, also to folders it may only read (the engine, a shared folder): it
     # goes on working there, because every path is checked against the same roots. Anywhere else it must come back.
@@ -236,6 +301,20 @@ def main() -> None:
         sys.exit(0)
     where = f"project '{slug}'" if project else slug
     readonly = os.environ.get("CASE_READONLY", "").strip() == "1"
+
+    gates_on = project.gates if project else frozenset()
+
+    def writable(path: Path) -> bool:
+        if not reviewer:
+            return any(is_within(path, root) for root in write_roots)
+        if reviewer == "case:refuter" and path.parent == project.dir / "research" and path.name.endswith("-refutation.md"):
+            return True
+        return is_within(path, temp) and not any(is_within(path, d) for d in [project.dir, *(r.path for r in project.repos)])
+
+    def refuse_secret(path: Path) -> None:
+        from leaks import is_secret_file
+        if is_secret_file(path):
+            block(f"{path.name} is off limits: {SECRET_REASON}")
 
     def check_path(raw: str | None, roots: list[Path], verb: str) -> None:
         if not raw:
@@ -258,6 +337,9 @@ def main() -> None:
         if tool == "Write":
             text = str(data.get("content", ""))
         else:
+            # Tools of other hosts whose arguments are not known here: their whole text is what may be written.
+            if "raw_text" in data and DONE_LINE.search(str(data["raw_text"])):
+                block(ACCEPT_REASON)
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if path.is_file() else ""
             for edit in data.get("edits") or [data]:
                 old, new = (str(edit.get(k, "")).replace("\r\n", "\n") for k in ("old_string", "new_string"))
@@ -270,6 +352,14 @@ def main() -> None:
         cmd = norm(command)
         if ACCEPT.search(cmd):
             block(ACCEPT_REASON)
+        if reviewer and (WRITE_VERBS.search(cmd) or SELF_SEAL.search(cmd)):
+            block(f"this command could not be read, and {REVIEWER_REASON}")
+        if "secrets" in gates_on:
+            if HIDDEN_COMMIT.search(cmd):
+                block("this project checks each commit for secrets, and this command could not be read: run `git commit` "
+                      "alone, with a simple message")
+            for token in PATH_WORD.findall(command):
+                refuse_secret(resolve(token.strip("\"'"), cwd))
         if "seal" in (project.gates if project else ()) and HIDDEN_COMMIT.search(cmd):
             block("this project commits only sealed code, and this command could not be read: run `git commit` alone, "
                   "with a simple message")
@@ -385,6 +475,8 @@ def main() -> None:
                         block(reason)
         if ACCEPT.search(norm(visible)) or any(ACCEPT.search(norm(t)) for c in every for t in code_of(c)):
             block(ACCEPT_REASON)
+        if reviewer and (SELF_SEAL.search(norm(visible)) or any(SELF_SEAL.search(norm(t)) for c in every for t in code_of(c))):
+            block("a reviewer does not seal its own review: give the verdict and the fingerprint, and pm seals them")
         for rule in (project.rules if project else []):
             for pattern in rule.deny:
                 if re.search(pattern, norm(kept), re.I) or re.search(pattern, norm(visible), re.I | re.M):
@@ -434,7 +526,7 @@ def main() -> None:
             return [f for f in found if f and f not in HARMLESS]
 
         for c, at, values in seen:
-            shells = [w.text for w in c.words if w.kind == "shell"] + [d.body for d in c.heredocs if d.kind == "shell"]
+            shells = (find_runs(c) or [w.text for w in c.words if w.kind == "shell"]) + [d.body for d in c.heredocs if d.kind == "shell"]
             for inner in shells:
                 try:
                     read_shell(expand(inner, values), sh.read(inner, powershell=tool == "PowerShell"), at)
@@ -446,11 +538,43 @@ def main() -> None:
             for code in [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]:
                 check_code(code, at)
 
+        if reviewer:
+            check_reviewer(seen)
         check_writes(seen, paths)
         if "done" in gates_on:
             check_done(seen, paths)
-        if "seal" in gates_on:
+        if gates_on & {"seal", "secrets"}:
             check_commit(seen)
+        if "secrets" in gates_on:
+            for c, at, values in seen:
+                shown = [w for w in c.words if w.kind == "path"]
+                if not SHOWS & {sh.base(w.text) for w in shown}:
+                    shown = []
+                for token in paths([*shown, *c.inputs], values):
+                    refuse_secret(resolve(token, at))
+
+    def check_reviewer(seen: list) -> None:
+        """What an agent that only reports may not run, besides writing with the commands check_writes knows."""
+        for c, at, values in seen:
+            words = [expand(w.text, values) if w.kind == "path" else "_" for w in c.words]
+            names_run = {sh.base(w) for w in words}
+            if call := git_call(words, at):
+                verb, args = call[0], call[1]
+                # A name after `git branch` creates it, unless an option says that the name is there to search.
+                listing = all(a.startswith("-") for a in args) or any(
+                    re.match(r"^(-l$|--(list|contains|no-contains|merged|no-merged|points-at)\b)", a) for a in args)
+                changes = any(re.match(r"^(-[a-zA-Z]*[dDmMcCfut]|--(delete|move|copy|force|set-up|unset|edit|track|output))", a)
+                              for a in args)
+                looks = verb in ("", "config") and (not verb or any(
+                    re.match(r"^(--get(-all|-regexp|-urlmatch)?|--list|-l|get|list)$", a) for a in args[:3]))
+                if not (looks or verb in REVIEWER_GIT and (verb != "branch" or listing and not changes)
+                        ) or any(a.startswith("--output") for a in args) or "alias" in call[3]:
+                    block(f"{REVIEWER_REASON} (git {verb})")
+            if found := (REVIEWER_WORDS & names_run or {"xargs", "-exec", "-execdir", "-ok", "-okdir"} & names_run and (WRITE_WORDS | {"git", "sed"}) & names_run):
+                block(f"{REVIEWER_REASON} ({sorted(found)[0]})")
+            h = sh.head(c)
+            if words[h:] and words[h].lower() in WRITE_WORDS and all(w.startswith("-") for w in words[h + 1:]):
+                block(f"{REVIEWER_REASON} ({words[h]})")  # what it changes comes through the pipe
 
     def code_of(c) -> list[str]:
         return [w.text for w in c.words if w.kind == "code"] + [d.body for d in c.heredocs if d.kind == "code"]
@@ -476,38 +600,42 @@ def main() -> None:
                     block(ACCEPT_REASON)
 
     def check_commit(seen: list) -> None:
-        """The seal is checked before the command runs, so nothing else may happen between the check and the commit."""
+        """What a commit takes in is checked before the command runs, so nothing else may happen in between."""
         import gates
+        only = ("this project commits only sealed code" if "seal" in gates_on
+                else "this project checks each commit for secrets")
         adds, other = [], ""
         for c, at, values in seen:
             words = [expand(w.text, values) for w in c.words]
-            i, h = next((n for n, t in enumerate(words) if sh.base(t) == "git" and c.words[n].kind == "path"), -1), sh.head(c)
-            verb, folder = "", at
-            if i >= 0:
-                i += 1
-                while i < len(words) and words[i].startswith("-"):
-                    if words[i] == "-C" and i + 1 < len(words):
-                        folder = resolve(words[i + 1], folder)
-                    i += 2 if words[i] in ("-C", "-c") else 1
-                verb = words[i] if i < len(words) else ""
+            h = sh.head(c)
+            verb, args, folder, given = git_call([w if x.kind == "path" else "_" for w, x in zip(words, c.words)], at) or (
+                "", [], at, set())
+            args = words[len(words) - len(args):]  # with their own text
+            if verb and verb not in GIT_LOOKS | GIT_WRITES and re.search(
+                    r"\bcommit\b", gates.try_git(folder, "config", "--get", f"alias.{verb}")):
+                block(f"{only}: write `git commit`, not its alias `{verb}`")
+            if "alias" in given:
+                block(f"{only}: run git without defining an alias")
             if verb == "commit":
                 if other:
-                    block(f"this project commits only sealed code: run `git commit` in its own command, not after `{other}`")
+                    block(f"{only}: run `git commit` in its own command, not after `{other}`")
+                if given & GIT_ELSEWHERE or any(g.startswith("GIT_") for g in given):
+                    block(f"{only}: say where with `git -C <repo> commit`, without --git-dir, --work-tree, --namespace or "
+                          "GIT_ variables")
                 try:
-                    problem = gates.commit_problem(project, folder, adds, words[i + 1:])
+                    problem = gates.commit_problem(project, folder, adds, args, gates_on)
                 except CaseError as exc:
-                    problem = f"the seal could not be checked ({exc})"
+                    problem = f"it could not be checked ({exc})"
                 if problem:
-                    block(f"this project commits only sealed code, and {problem}. Have the change reviewed and sealed "
-                          "(case.py seal --task <ID>)")
+                    block(f"{only}, and {problem}")
             elif verb == "add":
-                adds.append((folder, words[i + 1:]))
-            elif c.outputs or not (verb in ("status", "diff", "log", "show", "branch", "rev-parse") or (
+                adds.append((folder, args))
+            elif c.outputs or not (verb in GIT_LOOKS or (
                     h < len(words) and words[h].lower() in ("cd", "echo", "ls", "pwd", "true", "cat", "head", "tail", "set-location"))):
                 other = other or (words[h] if h < len(words) else "another command")
             if any(HIDDEN_COMMIT.search(t) for t in [*code_of(c), *(w.text for w in c.words if w.kind == "shell"),
                                                      *(d.body for d in c.heredocs if d.kind == "shell")]):
-                block("this project commits only sealed code: run `git commit` directly, not from another program")
+                block(f"{only}: run `git commit` directly, not from another program")
 
     def reads_stdin(c, position: int) -> bool:
         """Whether this interpreter runs what it gets through the pipe: no script, module or inline code given."""
@@ -565,10 +693,9 @@ def main() -> None:
         return bool(verbs) or in_place, bool(verbs) and verbs <= COPY_WORDS, git and bool(GIT_WRITES.intersection(words))
 
     def check_writes(seen: list, paths) -> None:
-        def writable(path: Path) -> bool:
-            return any(is_within(path, root) for root in write_roots)
-
         def outside(token: str) -> None:
+            if reviewer:
+                block(f"{REVIEWER_REASON} ({token})")
             block(f"this command may write outside {where}: {token}")
 
         everything = set()  # pipelines to check whole; None: all of them
@@ -586,7 +713,8 @@ def main() -> None:
             words = [w for w in c.words if w.kind == "path"]
             if git:
                 args = [w.text for w in words]
-                repo = resolve(expand(args[args.index("-C") + 1], values), at) if "-C" in args[:-1] else at
+                call = git_call([expand(a, values) for a in args], at)
+                repo = call[2] if call else at
                 if not writable(repo):
                     outside(str(repo))
                 if GIT_FILE_VERBS.intersection(args):
@@ -624,13 +752,17 @@ def main() -> None:
                 path = resolve(token, at)
                 if is_setting(path):
                     block(PROTECTED_REASON)
-                if re.search(r"[/\\~]|^\.\.?$", token) and not any(is_within(path, r) for r in [*write_roots, *read_roots]):
+                if re.search(r"[/\\~]|^\.\.?$", token) and not writable(path) and (
+                        reviewer or not any(is_within(path, r) for r in read_roots)):
                     outside(token)
 
-    gates_on = project.gates if project else frozenset()
-
     if tool in READ_TOOLS:
-        check_path(data.get("file_path") or data.get("notebook_path") or data.get("path"), read_roots, "reading")
+        asked = data.get("file_path") or data.get("notebook_path") or data.get("path")
+        check_path(asked, read_roots, "reading")
+        if "secrets" in gates_on and tool != "Glob":  # Glob only gives names
+            for raw in (asked, data.get("glob")):
+                if raw and not str(raw).startswith("!"):
+                    refuse_secret(resolve(str(raw), cwd))
         if tool == "Glob":
             check_path(glob_base(data.get("pattern", "")), read_roots, "reading")
     elif tool in WRITE_TOOLS:
@@ -640,6 +772,8 @@ def main() -> None:
         check_path(raw, write_roots, "writing")
         if raw and is_protected(resolve(raw, cwd)):
             block(PROTECTED_REASON)
+        if raw and reviewer and not writable(resolve(raw, cwd)):
+            block(REVIEWER_REASON)
         if raw and "done" in gates_on and is_task(resolve(raw, cwd)):
             check_task_edit(resolve(raw, cwd))
     elif tool in SHELL_TOOLS:

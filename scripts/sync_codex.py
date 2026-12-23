@@ -120,12 +120,14 @@ def main() -> None:
 
     expected = {dst for _, dst, _ in targets()}
     for stale in sorted(p for p in CODEX_SKILLS.glob("*/references/**/*.md") if p not in expected):
-        print(f"aviso: {stale.relative_to(ROOT).as_posix()} ya no existe en plugin/skills/ (bórralo si sobra)")
+        print(f"sobra: {stale.relative_to(ROOT).as_posix()} ya no existe en plugin/skills/ (bórralo)")
+        drift += args.check
 
     src_names = {p.parent.name for p in CLAUDE_SKILLS.glob("*/SKILL.md")}
     for orphan in sorted(p.parent.name for p in CODEX_SKILLS.glob("*/SKILL.md")):
         if orphan not in src_names:
-            print(f"aviso: codex/skills/{orphan} no existe en plugin/skills/ (bórralo si sobra)")
+            print(f"sobra: codex/skills/{orphan} no existe en plugin/skills/ (bórralo)")
+            drift += args.check
 
     if args.check:
         print("Todo alineado." if not drift else f"{drift} fichero(s) desalineados.")

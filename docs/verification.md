@@ -58,7 +58,9 @@ The tests still pass with these faults:
 
 - It works on a temporary copy; your working tree is not written. The tests do run for real, so they do whatever they
   normally do outside the repo.
-- Python only. It changes comparisons, conditions, `and`/`or`, arithmetic, numbers, `True`/`False`, returned values and
+- When the command is `pytest`, it stops at the first failing test. If the suite is still too slow, `--tests "pytest
+  tests/test_fees.py"` runs only a part; the report says so.
+- Python only. It changes comparisons, conditions, `not`, `and`/`or`, arithmetic, numbers, `True`/`False`, returned values and
   calls. Test files are not altered.
 - At most 12 faults and 90 seconds: `--max` and `--seconds` change it. The same code gives the same faults.
 - Exit 0: every fault was noticed. Exit 1: some were not, or the tests never load a changed file. Exit 2: nothing
@@ -76,15 +78,42 @@ python scripts/case.py accept --project shop --task SHOP-012
 It shows the task and its seal, asks, and moves the task from `review` to `done` in its file and in the table of
 `project.md`. The safety hook does not let an agent run it. You can also edit the file yourself.
 
+## Ready and preflight
+
+Two checks around the work of `developer`. Both only read, and use no model.
+
+`case.py ready --task SHOP-012` says whether the task can be implemented: its repo and branch exist and are checked out,
+the tasks it depends on are closed, it has acceptance criteria, and no `[TO DECIDE: …]` or template text is left. It does
+not judge whether the spec is good.
+
+`case.py preflight --task SHOP-012` runs before a commit. `STOP` lines are reasons not to commit; `look` lines need a
+person or an agent to look.
+
+```text
+$ python scripts/case.py preflight --project shop --task SHOP-012
+STOP src/client.py:14: GitHub token
+look src/settings.py:3: password or key written in the code (check it)
+look seal: none
+SHOP-012: do not commit yet
+```
+
+It looks at the commit email, task IDs in the branch and in commits already made, secrets in the lines the task adds,
+and the seal. It never prints the secret. `case.py secrets --commits 200` looks for them in past commits, where a deleted
+secret still is. A line with `pragma: allowlist secret` is skipped: use it for made-up values in tests.
+
+Only known formats are found (private keys; AWS, GitHub, GitLab, Atlassian, Google, Slack and `sk-` keys) plus likely
+ones: a password in a URL or a literal given to a name such as `password`. Files over 1 MB and binaries are not read.
+
 ## The gates
 
-Both are off until you turn them on in the project's `project.toml`, which only you can edit. They work from the next
+All are off until you turn them on in the project's `project.toml`, which only you can edit. They work from the next
 call on; `case.py sync` then adds them to the rules the agents read.
 
 ```toml
 [gates]
 seal = true    # git commit needs a valid review seal
 done = true    # only you move a task to done
+secrets = true # agents do not open files that hold secrets, and no commit carries one
 ```
 
 **`seal`.** Before a `git commit` in one of the project's repos, the hook works out what would go in (what is staged,
@@ -95,12 +124,19 @@ may share the command with the commit.
 **`done`.** The hook refuses edits that turn a task into `done`, with the file tools or with commands it can recognise,
 such as `sed -i`, a heredoc or inline Python.
 
+**`secrets`.** The hook refuses to open `.env`, private keys and similar files with `Read`, `Grep` or a command that
+shows their content, and refuses a commit that would add a secret of a known format. Examples (`.env.example`) and files
+under `tests/` or `fixtures/` are not affected. A program that reads its own `.env` works as always, and a search over
+a whole folder can still show a line of one that git does not ignore.
+
 Known limits:
 
 - They act on sessions with the CASE hook. Your own terminal is not affected.
 - A commit made by a program (`make release`, a script file) is not seen, nor are commits that `git merge`,
   `cherry-pick` or `rebase` create.
 - A program that edits a task file, or a file copied over it, is not recognised.
-- The hook has 10 seconds. If git takes longer, Claude Code lets the call through.
+- The hook has 20 seconds. If git takes longer the call is blocked; before Claude Code 2.1.295 it goes ahead.
+- `git commit` with `--git-dir`, `--work-tree`, `GIT_…` variables, an alias or `--pathspec-from-file` is refused, because
+  the hook could not tell what goes in.
 - A hook cannot tell which skill is acting in the main session. That `developer` does not commit is still an
   instruction; what the gate ensures is that nobody commits code without a seal.

@@ -36,20 +36,18 @@ quoted to the user before acting.
 
 ### Before every commit
 
-1. **Identity.** Compare `commit_email` in `project.toml` with `git -C <repo> config user.email`. If they differ,
-   or `commit_email` is empty, **stop** and give the user the command to run:
-   `git -C <repo> config user.email "<email>"`. Never change git config yourself.
+1. **Preflight.** `python "$CASE_HOME/scripts/case.py" preflight --task <ID>` checks the commit identity, the branch
+   name, secrets in the change, commits already made and the review seal. With any `STOP` nothing is committed: say what
+   it is. If it is the identity, give the user the command it prints; never change git config yourself. A `look` line
+   needs your judgement: open the place it names.
 2. **Full state.** `git status` (not only `--short`) and `git diff` of what will go in. Other sessions may be
    working on the same repo: include only this task's files.
-3. **Secrets.** Search the diff for `.env` files, private keys (`BEGIN … PRIVATE KEY`), tokens (`ATATT`, `ATBB`,
-   `BBDC-`, `ghp_`, `github_pat_`, `sk-`, `AKIA`, `xox`), connection strings, and `password=` or `secret=` with
-   a literal value. If anything shows up, stop and warn: nothing is committed.
+3. **Secrets the preflight does not know.** Read the diff for credentials without a known format, and personal or
+   client data. If anything shows up, stop and warn. A secret already committed has to be revoked, not only deleted.
 4. **Branch.** The task's `branch`. If it does not exist, create it from the base branch the task or the repo
    names, following the repo's naming style (see `git branch -a`). **No task IDs in branch names.**
-
-5. **Review seal.** `python "$CASE_HOME/scripts/case.py" seal --task <ID>`. If it is `EXPIRED` or `none`, say so before
-   committing. If the project rules include the `seal` gate, stop: the change needs a review, and the safety hook will
-   refuse the commit.
+5. **Review seal.** If the preflight says it is `EXPIRED` or `none`, say so before committing. With the `seal` gate it
+   is a `STOP`: the change needs a review.
 
 ### Commit
 

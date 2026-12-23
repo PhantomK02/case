@@ -99,4 +99,5 @@ deny = ['\bgit\b[^|;&]*\bpush\b']   # regexes the hook refuses in shell commands
 [gates]                             # optional, off by default: see docs/verification.md
 seal = true                         # git commit needs a valid review seal
 done = true                         # only the user moves a task to done
+secrets = true                      # agents do not open .env and key files; no commit carries a secret
 ```

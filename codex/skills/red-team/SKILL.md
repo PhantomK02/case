@@ -36,8 +36,8 @@ python "$CASE_HOME/scripts/case.py" gemini --role red_team --brief "<scope, comm
 
 - **Exit 0:** Gemini's answer is the audit. The caller (`pm`) writes it into
   `research/YYYY-MM-DD-<topic>-redteam.md` from `$CASE_HOME/templates/audit.md` and records `author_model: Gemini (<model>)`.
-- **Exit 3** (no `[gemini]`, no `agy`, quota or error): run `red-team` on the session's model (read-only) and record
-  that author and refuter share the same model family if applicable.
+- **Exit 3** (no `[gemini]`, no `agy`, quota or error): run `red-team` on the session's model, as a read-only subagent
+  if the host has them, and record that author and refuter share the same model family if applicable.
 
 ## Steps
 
@@ -49,8 +49,11 @@ python "$CASE_HOME/scripts/case.py" gemini --role red_team --brief "<scope, comm
    - **Cloud & IaC:** overly broad IAM policies, public buckets/endpoints, unencrypted data, missing network/origin
      restrictions, privilege escalation paths.
    - **Secrets:** hardcoded keys, secrets logged or echoed in errors, `.env` or credential files reachable by code or
-     bundled in artifacts. **Never copy a secret value into the report**: write only the variable/key name,
+     bundled in artifacts, and those deleted from the code but still in git (the caller runs
+     `python "$CASE_HOME/scripts/case.py" secrets --commits 200` and adds its output to the brief). **Never copy a secret value into the report**: write only the variable/key name,
      `path:line` and secret type.
+   - **Dependencies:** versions with known vulnerabilities, taken from the lock files and checked against a dated
+     public source; without web access, list them as an open question. Unpinned or unknown packages that run on install.
    - **AI / LLM / Agents:** direct and indirect prompt injection (via user input, RAG docs or tool outputs), context
      or cross-tenant data leakage, tool-call abuse / exfiltration, unbounded token or loop amplification (DoS/cost).
 3. **Write a PoC test spec** for every exploitable finding: exact preconditions, malicious input, expected vs
@@ -66,6 +69,13 @@ python "$CASE_HOME/scripts/case.py" gemini --role red_team --brief "<scope, comm
      family from Gemini) to strip false positives. Two rounds at most.
 5. **Save and link:** record the report in `research/YYYY-MM-DD-<topic>-redteam.md` (`template: audit-v1`,
    `kind: red-team`) and add it to the Research list in `project.md`. Do not create tasks; propose them for `pm`.
+
+### Check the fixes
+
+When the fixes are in, go back to the same report, only to its `open` findings: open the code, see that the attack path
+is closed and that the regression test exists and passes (`pm` gives you its result). Then the finding is `fixed`:
+return it with the date and the evidence, and `pm` writes them in the report. `accepted` is a risk that the user decides to keep: it carries their reason. Never set it on
+your own.
 
 ### Hand back
 

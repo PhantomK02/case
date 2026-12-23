@@ -299,7 +299,7 @@ def test_review_context_gives_gemini_what_a_shell_would(world, monkeypatch):
 
 
 def test_bridge_task_flag_adds_the_review_context(world, fake_agy, monkeypatch, capsys):
-    monkeypatch.setattr(case, "review_context", lambda project, task, base=None: f"CONTEXT FOR {task} base={base}")
+    monkeypatch.setattr(case, "review_context", lambda project, task, base=None, tests=True: f"CONTEXT FOR {task} base={base}")
     assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-001"]) == 0
     seen = json.loads(fake_agy.read_text(encoding="utf-8"))
     assert "Review task BIL-001." in seen["prompt"] and "CONTEXT FOR BIL-001 base=None" in seen["prompt"]

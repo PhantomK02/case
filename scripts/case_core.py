@@ -27,6 +27,7 @@ RULE_LEVELS = ("info", "warn", "block")
 GATES = {
     "seal": "`git commit` needs a valid review seal (case.py seal)",
     "done": "only the user moves a task to `done` (case.py accept)",
+    "secrets": "agents do not open files that hold secrets, and a commit may not contain one (case.py preflight)",
 }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,13 @@ import pytest
 
 ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ENGINE / "scripts"))
+
+
+def pytest_runtest_logreport(report):
+    """In GitHub Actions, name each failed test where anyone can see it: the full log needs an account."""
+    if report.failed and os.environ.get("GITHUB_ACTIONS"):
+        why = report.longreprtext.strip().splitlines()[-1:] or ["?"]
+        print(f"\n::error title=failed test::{report.nodeid}: {why[0][:300]}")
 
 
 def write(path: Path, text: str) -> Path:

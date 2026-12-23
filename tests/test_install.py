@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -102,11 +103,19 @@ def test_a_marketplace_added_from_github_is_replaced_by_the_engine(world):
     assert [c[:3] for c in calls[:2]] == [["plugin", "marketplace", "remove"], ["plugin", "marketplace", "add"]]
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="Claude Code runs it with bash")
+def git_bash() -> str | None:
+    """The bash Claude Code uses. On Windows, the one of Git: plain `bash` may be the one of WSL, even with no Linux installed."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    root = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()  # <Git>/mingw64/libexec/git-core
+    return next((str(p / "bin" / "bash.exe") for p in Path(root).parents if (p / "bin" / "bash.exe").is_file()), None)
+
+
+@pytest.mark.skipif(not git_bash(), reason="Claude Code runs it with bash")
 def test_the_plugin_alone_says_that_nothing_is_protected():
     hooks = json.loads((ENGINE / "plugin" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     command = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
     env = {k: v for k, v in os.environ.items() if k != "CASE_HOME"}
-    alone = subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=env)
+    alone = subprocess.run([git_bash(), "-c", command], capture_output=True, text=True, env=env)
     assert alone.returncode == 0 and "NOT active" in alone.stdout
-    assert subprocess.run(["bash", "-c", command], capture_output=True, text=True, env={**env, "CASE_HOME": "x"}).stdout == ""
+    assert subprocess.run([git_bash(), "-c", command], capture_output=True, text=True, env={**env, "CASE_HOME": "x"}).stdout == ""

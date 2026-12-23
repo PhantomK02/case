@@ -63,6 +63,35 @@ def test_session_started_in_repo_is_fine(world):
     allowed(world, "Read", {"file_path": "README.md"}, cwd=world["billing_repo"])
 
 
+# --- the record of blocks -----------------------------------------------------------------------------
+
+def test_blocks_are_noted_without_the_command(world):
+    file = world["billing"] / ".case" / "blocks.jsonl"
+    allowed(world, "Bash", {"command": "git status"})
+    assert not file.exists()
+    commands = {"git push origin SECRET-main": "project rule: No push except for PRO deploys", "cat .env # SECRET": "secrets",
+                "rm -rf / # SECRET": "delete a drive or home folder", "echo SECRET > project.toml": "project settings",
+                "casectl init SECRET": "command only for the user", "echo x > /elsewhere/SECRET/a": "outside the project"}
+    for command in commands:
+        blocked(world, "Bash", {"command": command})
+    blocked(world, "Read", {"file_path": str(world["shop"] / "SECRET.md")})
+    text = file.read_text(encoding="utf-8")
+    kept = [json.loads(line) for line in text.splitlines()]
+    assert [k["rule"] for k in kept] == [*commands.values(), "outside the project"]
+    assert "SECRET" not in text and all(set(k) == {"date", "rule"} for k in kept)
+    assert not (world["shop"] / ".case").exists()
+
+
+def test_the_record_does_not_grow_for_ever_and_never_stops_a_block(world):
+    file = write(world["billing"] / ".case" / "blocks.jsonl", '{"date": "2026-01-01", "rule": "old"}\n' * 6000)
+    blocked(world, "Bash", {"command": "git push"})
+    lines = file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3001 and "project rule" in lines[-1]
+    file.unlink()
+    file.mkdir()  # it cannot be written
+    blocked(world, "Bash", {"command": "git push"}, "No push except")
+
+
 # --- file tools --------------------------------------------------------------------------------------
 
 def test_inside_project_and_repo(world):

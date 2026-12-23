@@ -166,7 +166,7 @@ hook, when Claude Code is not available.
 
 You need Python 3.11 or later, git and Claude Code. Claude Code 2.1.295 or later is recommended: older
 versions let a call through if the safety hook breaks or takes too long. Developed and used on Windows. The tests also pass
-on Linux; macOS has not been tested.
+on Linux and macOS, but nobody has used it with Claude Code on a Mac yet.
 
 With [uv](https://docs.astral.sh/uv/), one command inside the repo you want to work on:
 

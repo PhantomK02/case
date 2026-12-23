@@ -25,7 +25,8 @@ and cannot block anything. After an interrupted turn nothing clears it: viewers 
 | Other projects, their repos, other vaults, the hub, other projects' memory, the vaults' history | no | no |
 | Anywhere else | not with the file tools; see the limits for the shell | no |
 
-`.case/`, where `case.py` keeps the review seals, can be read but not written.
+`.case/`, where `case.py` keeps the review seals, can be read but not written. The hook notes there each call it blocks, in
+`.case/blocks.jsonl`: the date and the rule, never the command, which could hold a secret. It stays on your machine.
 
 The project's settings are `project.toml`, `CLAUDE.md`, `GEMINI.md`, `CLAUDE.local.md`, `GEMINI.local.md`, `.claude/` and `.agents/`. An agent that could
 change them could remove the hook, so it has to show you the change instead. Files with those names inside a repo are

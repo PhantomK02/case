@@ -21,6 +21,7 @@ import re
 import shlex
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -129,7 +130,42 @@ READONLY_REASON = ("this is a read-only session (CASE_READONLY): no writing and 
                    "write in your answer instead")
 
 
+# The rule behind each reason, for the record of blocks. A reason may quote the command, so only these names are kept.
+RULES = (
+    ("deleting a whole drive", "delete a drive or home folder"), ("force push", "force push"), (DOWNLOADED, "downloaded script"),
+    (IGNORED, "git clean of ignored files"), (SYSTEM, "system command"), ("reading secrets", "secrets"),
+    ("the hook failed", "error in the hook"), ("it would delete", "delete the project's data or a repo"),
+    ("only the user accepts", "accept a task"), ("only the user runs", "command only for the user"),
+    ("an evaluation may cost", "command only for the user"), (READONLY_REASON, "read-only session"), (PROTECTED_REASON, "project settings"),
+    ("this command loads", "secrets"), (SECRET_REASON, "secrets"), ("checks each commit for secrets", "commit with a secret"),
+    ("commits only sealed code", "commit without a seal"), ("a reviewer does not seal", "reviewer that writes"),
+    (REVIEWER_REASON, "reviewer that writes"), ("names another project", "another project"), ("outside", "outside the project"),
+    ("session", "session in the wrong folder"),
+)
+RECORD: tuple[Path, list[str]] | None = None  # set by main(): where blocks are noted, and the project's own rules
+RECORD_MAX = 200_000  # bytes; then the older half goes
+
+
+def note_block(reason: str) -> None:
+    """Add the date and the rule to .case/blocks.jsonl, never the command, which may hold a secret."""
+    if RECORD is None:
+        return
+    file, own = RECORD
+    try:
+        mine = next((f"project rule: {text}" for text in own if reason.startswith(f"project rule: {text}")), None)
+        rule = mine or next((name for part, name in RULES if part in reason), "other")
+        file.parent.mkdir(exist_ok=True)
+        if file.exists() and file.stat().st_size > RECORD_MAX:
+            lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+            file.write_text("".join(lines[len(lines) // 2:]), encoding="utf-8")
+        with file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"date": date.today().isoformat(), "rule": rule}, ensure_ascii=False) + "\n")
+    except Exception:  # a record that cannot be kept never changes what the hook decides
+        pass
+
+
 def block(reason: str) -> None:
+    note_block(reason)
     sys.stderr.write(f"Blocked by the CASE safety hook: {reason}\n")
     sys.exit(2)
 
@@ -308,7 +344,7 @@ def main() -> None:
     tool = req.get("tool_name", "")
     data = req.get("tool_input") or {}
     cwd = Path(req.get("cwd") or os.getcwd()).resolve()
-    global GIT_BASH
+    global GIT_BASH, RECORD
     GIT_BASH = os.name == "nt" and tool == "Bash"
 
     if "--engine-root" in sys.argv:
@@ -350,6 +386,7 @@ def main() -> None:
             project = find_project(slug, vaults)
         except CaseError as exc:
             block(str(exc))
+        RECORD = project.dir / ".case" / "blocks.jsonl", [r.text for r in project.rules]
         repos = [r.path for r in project.repos]
         home_dir = project.dir
         wrong_folder = f"this session's folder is not part of project '{slug}'. Start it from the project's workspace."

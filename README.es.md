@@ -179,7 +179,7 @@ y el mismo hook, cuando Claude Code no está disponible.
 
 Necesitas Python 3.11 o superior, git y Claude Code. Se recomienda Claude Code 2.1.295 o posterior:
 las versiones anteriores dejan pasar la llamada si el hook falla o tarda demasiado. Desarrollado y usado en Windows. Los tests también
-pasan en Linux; en macOS no se ha probado.
+pasan en Linux y macOS, pero nadie lo ha usado aún con Claude Code en un Mac.
 
 Con [uv](https://docs.astral.sh/uv/), un solo comando dentro del repo en el que quieres trabajar:
 

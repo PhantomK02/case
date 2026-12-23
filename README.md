@@ -147,6 +147,7 @@ case-hub/                   the only place that reads every project; writes only
 - **Hub.** For questions that span projects.
 
 Formats and closed lists of values: [docs/conventions.md](docs/conventions.md).
+What a session costs in tokens and how to lower it: [docs/tokens.md](docs/tokens.md).
 
 ### Two model families (optional)
 
@@ -228,7 +229,7 @@ case.py agy --project P [-- AGY ARGS]        open a project in Antigravity, the 
 
 ## Changing an agent
 
-1. Edit `plugin/skills/<agent>/SKILL.md` (or `CLAUDE.md` for the shared rules).
+1. Edit `plugin/skills/<agent>/SKILL.md` (or `CLAUDE.md` for the shared rules, and then run `case.py sync`).
 2. Anything that only applies to Claude goes inside `<!-- solo-claude:<id> -->…<!-- /solo-claude:<id> -->`, with
    the Codex version in `codex/overrides/<agent>.md` under `## <id>`.
 3. Bump the version in `plugin/.claude-plugin/plugin.json`, then run `python scripts/sync_codex.py` and

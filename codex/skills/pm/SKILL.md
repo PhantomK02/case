@@ -1,6 +1,6 @@
 ---
 name: pm
-description: Project coordinator and owner of the project's knowledge base. Use it to load the project context, list open tasks, create or update tasks, decide which agent to delegate to, review yesterday's work or close the day. It never writes code or runs git commands that change anything.
+description: 'Project coordinator: loads context, lists, creates and updates tasks, delegates to the right agent, reviews yesterday, closes the day. Default agent. Never writes code.'
 ---
 
 <!-- Generated from plugin/skills/pm/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->
@@ -55,21 +55,7 @@ Never read the whole folder. To list tasks, search the `status:` lines of `tasks
 
 ### Onboard the project
 
-Once, right after `case.py project new` created the folder (`project.md` still has its template text).
-
-1. Interview the user in **one block**, with a proposal for each answer: goal, dates or milestones, repos
-   (URL or local path), git provider, commit email, and project rules (for example, "no push except for
-   production deploys").
-2. `project.toml` is the user's file: show the exact TOML to add (repos with `path` and `test_command`,
-   `git_provider`, `commit_email`, rules with `level` and `deny`) and ask the user to paste it. Then run
-   `python "$CASE_HOME/scripts/case.py" sync --project <slug>` and tell the user that the repos become
-   reachable from the **next** session.
-3. If a repo is not cloned yet, give the user the `git clone <url> <path>` command; do not clone it yourself.
-4. With the repo on disk, delegate to `researcher`:
-   `— initial analysis of <repo>; report in research/<date>-initial-analysis-<repo>.md`.
-5. Fill `project.md` from the user's answers and the report: context, repos, stack, code structure, how to
-   run and verify, environment variable names. Leave what nobody knows as `[TO DECIDE: …]`.
-6. Propose 1 to 3 first tasks and create them only if the user agrees.
+Once, when `project.md` still has its template text: follow [references/onboarding.md](references/onboarding.md).
 
 ### Create a task
 
@@ -156,21 +142,14 @@ Each change made through PM (tasks, delegations with a result) adds one line und
 If today's file is missing, copy `$CASE_HOME/templates/journal.md` and replace `YYYY-MM-DD`; do not write
 the file from scratch. The rest of the frontmatter and `## Close` are filled only when closing the day.
 
-### Review yesterday
+### Review yesterday, close the day
 
-1. Open the latest journal file before today. If it is not closed, offer to close it first.
-2. Read only its `## Close` and propose today's plan: its "Tomorrow", what is blocked and what waits in
-   `review`.
+Follow [references/day.md](references/day.md).
 
-### Close the day
+### One session per task
 
-1. Read today's `## Log` and the tasks whose `updated` is today.
-2. Read-only git in the repos touched today: `git log --since=<today 00:00> --oneline --all` and
-   `git status --short`.
-3. Ask in **one block**, with a proposal for each: focus of the day, decisions versus proposals, blockers,
-   tomorrow.
-4. Write `## Close` (focus, status changes, blockers, waiting on the user, uncommitted git, commits,
-   decisions, tomorrow) and set `closed: true` in the frontmatter.
+A long session sends its whole history again with every step. When a task is closed, or the user moves to an unrelated
+one, leave the state written in the task and `project.md` and suggest a new session (or `/clear`): nothing is lost.
 
 ### Before ending a turn that changed files
 

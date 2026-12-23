@@ -84,6 +84,7 @@ class Project:
     repos: list[Repo] = field(default_factory=list)
     rules: list[Rule] = field(default_factory=list)
     gates: frozenset[str] = frozenset()
+    connectors: bool = True  # the user's claude.ai connectors, in this project's sessions
 
 
 # --- configuration -----------------------------------------------------------------------------------
@@ -194,6 +195,8 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
         problems.append("prefix must be 1-10 uppercase letters or digits, starting with a letter")
     if data.get("state", "active") not in PROJECT_STATES:
         problems.append(f"state must be one of {', '.join(PROJECT_STATES)}")
+    if not isinstance(data.get("claude_ai_connectors", True), bool):
+        problems.append("claude_ai_connectors must be true or false")
     if data.get("git_provider", "none") not in GIT_PROVIDERS:
         problems.append(f"git_provider must be one of {', '.join(GIT_PROVIDERS)}")
     gates = data.get("gates", {})
@@ -268,6 +271,7 @@ def load_project(vault: Vault, folder: Path) -> Project:
         state=data.get("state", "active"), git_provider=data.get("git_provider", "none"),
         commit_email=str(data.get("commit_email", "")), vault=vault, dir=folder.resolve(),
         repos=repos, rules=rules, gates=frozenset(k for k, on in data.get("gates", {}).items() if on),
+        connectors=data.get("claude_ai_connectors", True),
     )
 
 

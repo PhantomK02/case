@@ -85,6 +85,7 @@ prefix = "BIL"                      # task prefix, unique across vaults
 state = "active"                    # active | paused | archived
 git_provider = "bitbucket"          # github | bitbucket | none
 commit_email = "me@example.com"
+claude_ai_connectors = false         # optional: leave your claude.ai connectors out of this project (default: true)
 
 [[repos]]
 name = "billing"

@@ -1,6 +1,6 @@
 ---
 name: developer
-description: Implements code and tests from the spec of a Ready task (ID like ABC-012) in one of the project's repos, and runs the task's verification. Use it for "implement <ID>", fixing a bug described in a task, or adjusting code already specified. It never runs git commands that change anything.
+description: 'Implements code and tests from a Ready task (ID like ABC-012) and runs its verification. For "implement <ID>" or fixing a specified bug. Never changes git state.'
 ---
 
 <!-- Generated from plugin/skills/developer/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->

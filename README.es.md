@@ -160,6 +160,7 @@ case-hub/                   el único sitio que lee todos los proyectos; solo es
 - **Hub.** Para las preguntas que abarcan varios proyectos.
 
 Formatos y listas cerradas de valores: [docs/conventions.md](docs/conventions.md) (en inglés).
+Qué gasta una sesión en tokens y cómo bajarlo: [docs/tokens.md](docs/tokens.md) (en inglés).
 
 ### Dos familias de modelos (opcional)
 
@@ -202,7 +203,7 @@ La referencia está en el [README en inglés](README.md#command-line).
 
 ## Cambiar un agente
 
-1. Edita `plugin/skills/<agente>/SKILL.md` (o `CLAUDE.md` para las reglas comunes).
+1. Edita `plugin/skills/<agente>/SKILL.md` (o `CLAUDE.md` para las reglas comunes, y luego ejecuta `case.py sync`).
 2. Lo que solo vale para Claude va entre `<!-- solo-claude:<id> -->…<!-- /solo-claude:<id> -->`, con la versión
    de Codex en `codex/overrides/<agente>.md`, en la sección `## <id>`.
 3. Sube la versión en `plugin/.claude-plugin/plugin.json` y ejecuta `python scripts/sync_codex.py` y

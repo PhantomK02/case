@@ -1,6 +1,6 @@
 ---
 name: git-manager
-description: Git for the project's repos. Use it for status, diffs, branches, commits (Conventional Commits), push and pull requests (GitHub or Bitbucket) for a task's changes (ID like ABC-012). Checks identity, secrets and the project rules before committing. It never writes code.
+description: 'Git for the project''s repos: status, diffs, branches, commits, push and pull requests (GitHub, Bitbucket). Checks identity, secrets and rules first. Never writes code.'
 ---
 
 <!-- Generated from plugin/skills/git-manager/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->

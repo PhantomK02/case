@@ -153,6 +153,19 @@ def test_sync_writes_settings_and_claude_md(world, capsys):
     assert "STATUS: DONE" in md and "never change them" in md
 
 
+def test_workspaces_carry_the_shared_rules(world, capsys, monkeypatch):
+    """An @import outside the project is not loaded in sessions that cannot approve it: the rules go inside."""
+    run(capsys, "sync")
+    for folder in (world["billing"], world["hub"]):
+        md = (folder / "CLAUDE.md").read_text(encoding="utf-8")
+        assert "**Nothing crosses projects.**" in md and "## Security" in md
+        assert "<!-- solo-claude" not in md and not [line for line in md.splitlines() if line.startswith("@")]
+    assert "out of date" not in run(capsys, "check")[1]
+    # new rules in the engine ask for a sync
+    monkeypatch.setattr(case, "shared_rules", lambda: "## Rules\n\n- A new rule.")
+    assert "billing: workspace out of date" in run(capsys, "check")[1]
+
+
 def test_sync_keeps_hand_written_claude_md(world, capsys):
     write(world["shop"] / "CLAUDE.md", "# mine\n")
     _, _, err = run(capsys, "sync", "--project", "shop")
@@ -344,3 +357,30 @@ def test_setup_registers_the_marketplace_again_after_the_engine_moves(world):
     case.setup(lambda args: calls.append(args) or R())
     assert calls[0] == ["plugin", "marketplace", "remove", "case-local"]
     assert calls[1][:3] == ["plugin", "marketplace", "add"] and calls[2][:2] == ["plugin", "install"]
+
+
+# --- what every session carries -----------------------------------------------------------------------
+
+def test_the_text_of_every_session_stays_short():
+    import re
+    rules = (ENGINE / "CLAUDE.md").read_text(encoding="utf-8")
+    assert len(rules) < 9500, "every session of every project loads it: move what is seldom needed elsewhere"
+    for skill in (ENGINE / "plugin" / "skills").glob("*/SKILL.md"):
+        text = skill.read_text(encoding="utf-8")
+        described = re.search(r"(?m)^description: (.*)$", text).group(1)
+        assert len(described) <= case.SKILL_DESCRIPTION, f"{skill.parent.name}: Claude Code would cut its description"
+        assert len(text) < 11000, skill.parent.name
+
+
+def test_settings_that_save_tokens(world):
+    project = find_project("billing")
+    settings = case.settings_for(project)
+    assert settings["skillListingMaxDescChars"] == 200 and settings["env"]["BASH_MAX_OUTPUT_LENGTH"] == "16000"
+    assert "disableClaudeAiConnectors" not in settings
+    toml = world["billing"] / "project.toml"
+    before = toml.read_text(encoding="utf-8")
+    toml.write_text("claude_ai_connectors = false\n" + before, encoding="utf-8")
+    assert case.settings_for(find_project("billing"))["disableClaudeAiConnectors"] is True
+    toml.write_text('claude_ai_connectors = "no"\n' + before, encoding="utf-8")
+    with pytest.raises(CaseError, match="must be true or false"):
+        find_project("billing")

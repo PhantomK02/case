@@ -210,11 +210,19 @@ def project_hooks(command: str) -> dict:
     return {**live, "PreToolUse": hook_settings(command)["PreToolUse"] + live["PreToolUse"]}
 
 
+# What every step of a session sends again. Claude Code lists all the skills of the user, with descriptions of up to 1536
+# characters, and shows up to 30,000 characters of a command's output; the rest of an output stays in a file.
+SKILL_DESCRIPTION = 200
+SHOWN_OUTPUT = 16000
+
+
 def settings_for(project: Project) -> dict:
     hook = ENGINE / "hooks" / "case_guard.py"
     shared = [str(s.path) for s in load_shared()]
     return {
-        "env": {"CASE_PROJECT": project.slug, "CASE_HOME": str(ENGINE)},
+        "env": {"CASE_PROJECT": project.slug, "CASE_HOME": str(ENGINE), "BASH_MAX_OUTPUT_LENGTH": str(SHOWN_OUTPUT)},
+        "skillListingMaxDescChars": SKILL_DESCRIPTION,
+        **({} if project.connectors else {"disableClaudeAiConnectors": True}),
         # The engine is listed so that its rules, templates and scripts can be read without a prompt: an unattended
         # session (claude -p, launched by TARS) has nobody to click "allow". Writing it is still blocked by the hook.
         "permissions": {"additionalDirectories": list(dict.fromkeys([str(r.path) for r in project.repos] + [str(ENGINE)]
@@ -339,12 +347,21 @@ def trust(project: Project) -> Path:
     return config
 
 
+def shared_rules() -> str:
+    """The rules of the engine's CLAUDE.md, copied into each workspace. An `@import` of a file outside the project
+    has to be approved in a dialog that unattended sessions never show, and without it the rules do not load."""
+    text = re.sub(r"<!--.*?-->\n?", "", read_text(ENGINE / "CLAUDE.md"), flags=re.DOTALL)
+    return text[text.index("\n## ") + 1:].strip()
+
+
 def claude_md_for(project: Project) -> str:
     return f"""{GENERATED_MARK}
 
 # CASE project: {project.name} (`{project.slug}`)
 
-@{(ENGINE / 'CLAUDE.md').as_posix()}
+{shared_rules()}
+
+# This project
 
 {project_body(project)}"""
 
@@ -458,7 +475,8 @@ HUB_MARK = GENERATED_MARK
 def hub_settings(vaults: list[Vault]) -> dict:
     hook = ENGINE / "hooks" / "case_guard.py"
     return {
-        "env": {"CASE_HUB": "1", "CASE_HOME": str(ENGINE)},
+        "env": {"CASE_HUB": "1", "CASE_HOME": str(ENGINE), "BASH_MAX_OUTPUT_LENGTH": str(SHOWN_OUTPUT)},
+        "skillListingMaxDescChars": SKILL_DESCRIPTION,
         "permissions": {"additionalDirectories": [str(v.path) for v in vaults] + [str(s.path) for s in load_shared()]},
         "enabledPlugins": {PLUGIN_ID: True},
         "hooks": hook_settings(f'python "{hook}" --hub'),
@@ -471,7 +489,9 @@ def hub_claude_md(vaults: list[Vault]) -> str:
 
 # CASE hub
 
-@{(ENGINE / 'CLAUDE.md').as_posix()}
+{shared_rules()}
+
+# This session
 
 This session is the CASE hub: the place for what spans projects, such as the daily or weekly briefing and the
 close of the day across all projects. It can **read** every project in the vaults {names}, and **writes only in
@@ -727,8 +747,9 @@ def check(vaults: list[Vault], only: str | None = None) -> list[str]:
         settings = p.dir / ".claude" / "settings.json"
         agy = p.dir / ".agents" / "hooks.json"
         skills = p.dir / ".agents" / "skills.json"
-        gmd = p.dir / "GEMINI.md"
+        cmd, gmd = p.dir / "CLAUDE.md", p.dir / "GEMINI.md"
         if (_read_json(settings) != settings_for(p) or _read_json(agy) != agy_hooks() or _read_json(skills) != agy_skills()
+                or not cmd.exists() or (GENERATED_MARK in read_text(cmd) and read_text(cmd) != claude_md_for(p))
                 or not gmd.exists() or (GEMINI_MARK in read_text(gmd) and read_text(gmd) != gemini_md_for(p))):
             problems.append(f"[{p.vault.id}] {p.slug}: workspace out of date; run case.py sync --project {p.slug}")
     import history

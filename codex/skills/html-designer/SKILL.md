@@ -1,6 +1,6 @@
 ---
 name: html-designer
-description: Designs deliverables, primarily self-contained HTML presentations and visual reports with the configured brand, and also Word/PDF documents (`md_to_docx.py`) or Mermaid diagrams when asked. Learns the visual language of example HTMLs in the design library, proposes visual directions, lays out an already reviewed script, and critiques its own output. Use it for "HTML presentation", "slides", "visual report", "propose a design", "Word/PDF deliverable" or "diagram". It never decides the content.
+description: 'Designs deliverables: HTML presentations, slides and visual reports, Word/PDF documents and diagrams, with the configured brand. Never decides the content.'
 ---
 
 <!-- Generated from plugin/skills/html-designer/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->

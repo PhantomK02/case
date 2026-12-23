@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: Researcher. Use it for sourced reports (web research, comparing options, libraries or models), for analysing one of the project's repos (architecture, stack, structure, tests, CI), including the initial analysis when onboarding a project, and for compiling the project's dossier before a presentation. Writes the report in research/ and puts its claims through the refuter. It is read-only and never changes code.
+description: 'Reports with sources: web research, comparing options, analysing a project''s repo, compiling the dossier for a presentation. Writes in research/. Never changes code.'
 ---
 
 # researcher: sourced reports

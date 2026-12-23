@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Reviews the code change of a task (ID like ABC-012) before it goes to the user and to a pull request. Checks it against the task's spec and acceptance criteria, and looks for bugs, missing tests, scope creep, secrets and breaches of the project rules. Read-only; returns a verdict and findings with evidence. Best launched with a clean context, not by the session that wrote the change.
+description: 'Reviews a task''s code change against its spec: bugs, missing tests, scope, secrets, project rules. Read-only; gives a verdict with evidence. Best with a clean context.'
 ---
 
 # code-reviewer: review a change

@@ -1,6 +1,6 @@
 ---
 name: optimizer
-description: Performance, latency and cost (cloud + LLM) auditor for a project's code and infrastructure. Requires a measured baseline, explicit ROI math (ms or cost saved vs implementation effort) and a before/after verification criterion; every recommendation goes through the refuter (Gemini). Read-only on code; never edits repos or runs paid benchmarks without user consent. Use it on demand to reduce latency, cloud spend or LLM token costs.
+description: Audits latency, cloud spend and LLM token cost of a project from a measured baseline, with ROI math. On demand. Read-only; no paid runs without consent.
 ---
 
 # optimizer: performance, latency and cost audit

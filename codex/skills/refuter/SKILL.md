@@ -1,6 +1,6 @@
 ---
 name: refuter
-description: Tries to break the hypotheses and proposals of the analysis agents before anyone relies on them. Reads the author's Case, checks its sources independently and says where it is wrong and why, with evidence. Never proposes alternatives and never rewrites; adapting the proposal is the author's job. Two rounds at most. Usually launched by researcher on a refutation file.
+description: Tries to break claims and proposals with evidence before anyone relies on them. Never proposes alternatives. Two rounds at most. Usually launched by researcher.
 ---
 
 <!-- Generated from plugin/skills/refuter/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->

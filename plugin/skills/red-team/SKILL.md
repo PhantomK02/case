@@ -1,6 +1,6 @@
 ---
 name: red-team
-description: Offensive security auditor for a project's code, IaC, IAM, prompts, RAG and agent tools. Strictly read-only — finds concrete attack paths and specifies reproducible regression tests (PoC specs with mocks) without writing code or attacking live environments. Prefers running on Gemini (`case.py gemini --role red_team`) so author and auditor do not share blind spots, with theoretical findings refuted by Claude. Use it on demand before a milestone/deploy, for a security audit, or when code-reviewer flags "needs red-team".
+description: 'Offensive security audit of code, IaC, IAM, prompts, RAG and agent tools: finds attack paths and specifies mocked tests. On demand, or on a "needs red-team" signal. Read-only.'
 ---
 
 # red-team: offensive security audit

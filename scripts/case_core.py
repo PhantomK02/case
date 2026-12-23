@@ -294,8 +294,11 @@ def live_status_path(slug: str) -> Path:
 
 
 def write_live_status(slug: str, agent: str, phase: str, message: str, *, active: bool = True,
-                      task: str | None = None, model: str | None = None, started_at: str | None = None) -> str | None:
-    """Atomically write the project's live status for external viewers (e.g. TARS HUD). Never raises."""
+                      task: str | None = None, model: str | None = None, started_at: str | None = None,
+                      pid: bool = True) -> str | None:
+    """Atomically write the project's live status for external viewers (e.g. TARS HUD). Never raises.
+
+    Viewers drop a status whose process has ended: `pid=False` when the writer ends before the work does."""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     start = started_at or now
     payload = {
@@ -307,7 +310,7 @@ def write_live_status(slug: str, agent: str, phase: str, message: str, *, active
         "task": task,
         "model": model,
         "active": active,
-        "pid": os.getpid(),
+        "pid": os.getpid() if pid else None,
         "started_at": start,
         "updated_at": now,
     }

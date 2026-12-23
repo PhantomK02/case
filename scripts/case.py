@@ -198,6 +198,18 @@ def hook_settings(command: str) -> dict:
         {"type": "command", "command": command, "timeout": 20, "onFailure": "block"}]}]}
 
 
+def live_hooks() -> dict:
+    """The hook that tells viewers which agent is working: in the background, and unable to block anything."""
+    hook = {"type": "command", "command": f'python "{ENGINE / "hooks" / "live_status.py"}"', "timeout": 20, "async": True}
+    return {"PreToolUse": [{"matcher": "Skill|Agent", "hooks": [hook]}],
+            "PostToolUse": [{"matcher": "Agent", "hooks": [hook]}], "Stop": [{"hooks": [hook]}]}
+
+
+def project_hooks(command: str) -> dict:
+    live = live_hooks()
+    return {**live, "PreToolUse": hook_settings(command)["PreToolUse"] + live["PreToolUse"]}
+
+
 def settings_for(project: Project) -> dict:
     hook = ENGINE / "hooks" / "case_guard.py"
     shared = [str(s.path) for s in load_shared()]
@@ -208,7 +220,7 @@ def settings_for(project: Project) -> dict:
         "permissions": {"additionalDirectories": list(dict.fromkeys([str(r.path) for r in project.repos] + [str(ENGINE)]
                                                                     + shared))},
         "enabledPlugins": {PLUGIN_ID: True},
-        "hooks": hook_settings(f'python "{hook}"'),
+        "hooks": project_hooks(f'python "{hook}"'),
     }
 
 

@@ -13,6 +13,7 @@ import case
 import case_core
 
 HOOK = ENGINE / "hooks" / "case_guard.py"
+LIVE = ENGINE / "hooks" / "live_status.py"
 
 
 def _iso_temp(monkeypatch, tmp_path: Path) -> Path:
@@ -57,9 +58,9 @@ def test_guard_emits_live_status_on_skill_and_agent_and_blocks_other_projects(wo
     systmp.mkdir(exist_ok=True)
     env = {**os.environ, "CASE_PROJECT": "billing", "TMP": str(systmp), "TEMP": str(systmp), "TMPDIR": str(systmp)}
 
-    def run_hook(tool, tool_input):
-        payload = {"tool_name": tool, "tool_input": tool_input, "cwd": str(world["billing"])}
-        return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
+    def run_hook(tool, tool_input, hook=LIVE, event="PreToolUse", **more):
+        payload = {"hook_event_name": event, "tool_name": tool, "tool_input": tool_input, "cwd": str(world["billing"]), **more}
+        return subprocess.run([sys.executable, str(hook)], input=json.dumps(payload),
                               capture_output=True, text=True, env=env)
 
     # Skill delegation updates live status
@@ -69,6 +70,7 @@ def test_guard_emits_live_status_on_skill_and_agent_and_blocks_other_projects(wo
     assert live["agent"] == "developer" and live["phase"] == "skill"
     assert live["task"] == "BIL-001" and live["active"] is True
     assert "BIL-001" in live["message"]
+    assert live["pid"] is None  # the hook has already ended: a viewer that looks for its process would drop the status
 
     # Subagent delegation updates live status
     res = run_hook("Agent", {"subagent_type": "general-purpose", "description": "BIL-001 — code review"})
@@ -76,9 +78,31 @@ def test_guard_emits_live_status_on_skill_and_agent_and_blocks_other_projects(wo
     live = json.loads((systmp / "case-live" / "billing.json").read_text(encoding="utf-8"))
     assert live["agent"] == "code-reviewer" and live["phase"] == "subagent" and live["task"] == "BIL-001"
 
+    # A background agent goes on after the call returns; one that has finished, or the end of the turn, clears it
+    def active():
+        return json.loads((systmp / "case-live" / "billing.json").read_text(encoding="utf-8"))["active"]
+    run_hook("Agent", {}, event="PostToolUse", tool_response={"status": "async_launched"})
+    assert active()
+    run_hook("Agent", {}, event="PostToolUse", tool_response={"status": "completed"})
+    assert not active()
+    run_hook("Skill", {"skill": "case:pm"})
+    assert active()
+    run_hook("", {}, event="Stop")
+    assert not active()
+
+    # The status of a verify or a Gemini turn is not this hook's to clear, and it never blocks
+    write(systmp / "case-live" / "billing.json", '{"active": true, "phase": "verify"}')
+    run_hook("", {}, event="Stop")
+    assert active()
+    assert subprocess.run([sys.executable, str(LIVE)], input="not json", text=True, env=env).returncode == 0
+    env["CASE_PROJECT"] = "../evil"
+    run_hook("Skill", {"skill": "case:pm"})
+    assert not list(systmp.glob("*.json"))
+    env["CASE_PROJECT"] = "billing"
+
     # Isolation: another project's live status file is off limits
     other_live = write(systmp / "case-live" / "shop.json", '{"project":"shop"}\n')
-    res = run_hook("Read", {"file_path": str(other_live)})
+    res = run_hook("Read", {"file_path": str(other_live)}, hook=HOOK)
     assert res.returncode == 2 and "reading outside" in res.stderr
 
 
@@ -109,3 +133,13 @@ def test_gemini_live_meta_covers_all_roles():
     assert case._gemini_live_meta("red_team", None) == (
         "red-team", "gemini_red_team", "Auditando seguridad con Gemini…",
     )
+
+
+def test_the_live_hook_runs_in_the_background_and_apart_from_the_safety_hook(world):
+    hooks = case.settings_for(case.find_project("billing"))["hooks"]
+    guard, live = hooks["PreToolUse"]
+    assert "case_guard.py" in guard["hooks"][0]["command"] and "Skill" not in guard["matcher"]
+    assert live["matcher"] == "Skill|Agent"
+    for entry in (live, *hooks["PostToolUse"], *hooks["Stop"]):
+        hook = entry["hooks"][0]
+        assert "live_status.py" in hook["command"] and hook["async"] is True and "onFailure" not in hook

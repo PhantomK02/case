@@ -7,6 +7,11 @@ the reason.
 It acts on `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Glob`, `Grep`, `Bash` and `PowerShell`. In
 Antigravity, `hooks/agy_guard.py` translates every call and applies the same checks.
 
+A second hook, `hooks/live_status.py`, only informs. When an agent delegates to another, it writes who is working in
+`<temp>/case-live/<project>.json`, for viewers such as a dashboard, and clears it at the end. It runs in the background
+and cannot block anything. After an interrupted turn nothing clears it: viewers should ignore a status whose
+`updated_at` is a few minutes old.
+
 ## What a project session can reach
 
 | Place | Read | Write |

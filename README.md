@@ -208,6 +208,7 @@ requests read `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN` (Cloud) or `BITBUCKET_
 ```text
 case.py init                          set up CASE for the repo you are in, asking first
 case.py status --json [--project P]   read-only state for dashboards (schema in schemas/status.schema.json)
+case.py board [--project P]           open tasks and what has been checked of each one, in the terminal
 case.py workspace --project P         the project's folder
 case.py sync [--project P]            regenerate workspace files and the hub
 case.py project new <slug> ...        create a project from the template

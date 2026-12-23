@@ -185,7 +185,10 @@ def current_state(project: Project, task_id: str, repo: Repo, base: str | None =
 
 def seal_problems(repo: Repo, seal: dict) -> list[str]:
     """What has changed since the review; empty if the seal still covers everything."""
-    now, sealed = changed_files(repo.path, seal["base"]), seal["files"]
+    return compare(changed_files(repo.path, seal["base"]), seal["files"])
+
+
+def compare(now: dict[str, str], sealed: dict[str, str]) -> list[str]:
     out = [f"changed after the review: {p}" for p in sorted(sealed) if p in now and now[p] != sealed[p]]
     out += [f"undone after the review: {p}" for p in sorted(sealed) if p not in now]
     return out + [f"not in the review: {p}" for p in sorted(now) if p not in sealed]

@@ -1,6 +1,7 @@
 """CASE command line.
 
     python scripts/case.py status --json [--project <slug>]   read-only state for TARS (no local paths)
+    python scripts/case.py board [--project <slug>]           the open tasks and what has been checked of each one
     python scripts/case.py workspace --project <slug>         prints the project's workspace folder
     python scripts/case.py sync [--project <slug>]            writes .claude/settings.json and CLAUDE.md (and the hub)
     python scripts/case.py hub                                prints the hub workspace folder
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -1106,6 +1108,8 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("status", help="read-only state as JSON")
     st.add_argument("--json", action="store_true", help="JSON output (the only format for now)")
     st.add_argument("--project")
+    bd = sub.add_parser("board", help="open tasks and what has been checked of each one, in the terminal")
+    bd.add_argument("--project", help="default: the project you are in, or all of them")
     ws = sub.add_parser("workspace", help="print a project's workspace folder")
     ws.add_argument("--project", required=True)
     sy = sub.add_parser("sync", help="regenerate workspace files")
@@ -1227,6 +1231,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({"schema_version": SCHEMA_VERSION, "error": str(exc)}))
                 return 2
             print(json.dumps(out, ensure_ascii=False, indent=None if a.json else 2))
+            return 0
+        if a.cmd == "board":
+            import board
+            try:
+                only = pick_project(vaults, a.project).slug
+            except CaseError:
+                if a.project or os.environ.get("CASE_PROJECT", "").strip():
+                    raise
+                only = None
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(errors="replace")  # a console that lacks some character of a title
+            print(board.board(vaults, only))
             return 0
         if a.cmd == "gemini":
             project = pick_project(vaults, a.project)

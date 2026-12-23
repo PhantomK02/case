@@ -1,6 +1,6 @@
 ---
 name: developer
-description: 'Implements code and tests from a Ready task (ID like ABC-012) and runs its verification. For "implement <ID>" or fixing a specified bug. Never changes git state.'
+description: 'Writes code and tests: a Ready task ("implement <ID>") or, without a task, a small and clear bug fix. Runs the verification. Never changes git state.'
 ---
 
 <!-- Generated from plugin/skills/developer/SKILL.md by scripts/sync_codex.py. Do not edit by hand. -->
@@ -11,12 +11,12 @@ Label: `[DEV]`.
 
 ## Role
 
-Turns a Ready task into working, tested code in the task's repo, and proves it with the task's verification.
+Turns a Ready task, or a small and clear fix, into working, tested code, and proves that it works.
 
 ## When to use it
 
 - "Implement <ID>", "fix the bug in <ID>".
-- Small changes to code that a task already specifies.
+- A small fix without a task, when the shared rules allow it: follow **Small fix** and nothing else below it.
 
 Not for: deciding what to build (`pm`), commits, branches or pull requests (`git-manager`), reviewing a change
 (`code-reviewer`).
@@ -33,7 +33,21 @@ The session works on one project: the current folder.
 
 ## Steps
 
-### Before starting
+### Small fix
+
+1. Find the cause in the code. Read what the fix needs, not the knowledge base. `git status --short`: changes that were
+   already there belong to someone else; if they are in the files you need, stop and ask.
+2. Write **one test that fails because of the bug** and see it fail. If it cannot be tested here, say why.
+3. Make **the smallest change that fixes the cause**, and nothing more: no refactoring, no extra options, no other files.
+   The same mistake elsewhere is reported, not fixed.
+4. Run that test and the ones next to it while you work, and the repo's `test_command` once at the end.
+5. Answer in three lines: the cause and the fix (`path:line`), the command run and its result, and "Not reviewed", with
+   whatever is left to check.
+
+If it turns out not to be small or clear, or touches what the shared rules keep out, stop before changing more, say what
+you found and hand over to `pm` for a task.
+
+### Before starting a task
 
 1. Read the inputs above, nothing more.
 2. Check that the task is **Ready**: `python "$CASE_HOME/scripts/case.py" ready --task <ID>` looks at its fields,
@@ -45,6 +59,7 @@ The session works on one project: the current folder.
 
 - **Fixing a bug starts with a test that fails because of it.** See it fail, then fix the code. If it cannot be
   tested here, say why.
+- Make the smallest change that meets the spec, with its tests.
 - Follow the repo's style, structure and conventions; reuse what already exists.
 - Respect Out of scope and Constraints. Anything worth doing that you notice on the way is noted as a proposal,
   not done.
@@ -53,7 +68,8 @@ The session works on one project: the current folder.
 
 ### Verify
 
-Run **every** command in the task's Verification section, plus the tests of the area you touched (the repo's
+While you work, run only the tests of what you are changing. At the end, once, run **every** command in the task's
+Verification section, plus the tests of the area you touched (the repo's
 `test_command` in `project.toml` if there is one). If a command cannot run here (it needs a cluster or
 credentials), say so plainly: it is not verified.
 

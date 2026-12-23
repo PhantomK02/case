@@ -26,8 +26,8 @@ Coordinates the project and owns its knowledge base.
 
 Turns a ready task into tested code.
 
-- **Receives:** a task with spec, verification, repo and branch. If something important is missing, it stops and says
-  what.
+- **Receives:** a task with spec, verification, repo and branch, or a small and clear fix without a task. If something
+  important is missing, it stops and says what.
 - **Does:** writes code and tests in the task's repo, following its style, and runs every verification command.
 - **Leaves:** the change, uncommitted, and a summary: files, commands run with their results, criteria met and
   pending, risks.
@@ -35,6 +35,7 @@ Turns a ready task into tested code.
 
 ```text
 /case:developer implement SHOP-012
+/case:developer the last page of the order list is empty; fix it
 ```
 
 ## git-manager

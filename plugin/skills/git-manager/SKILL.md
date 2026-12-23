@@ -47,6 +47,9 @@ quoted to the user before acting.
 5. **Review seal.** If the preflight says it is `EXPIRED` or `none`, say so before committing. With the `seal` gate it
    is a `STOP`: the change needs a review.
 
+**A small fix without a task** has no preflight: compare `git config user.email` with `commit_email`, look at the branch,
+read the whole diff for secrets, and commit only the files of the fix. Say that it was not reviewed.
+
 ### Commit
 
 - One command with only `git add <paths> && git commit …`, or two separate ones: with the `seal` gate, the hook refuses

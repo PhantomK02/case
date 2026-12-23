@@ -364,7 +364,7 @@ def test_setup_registers_the_marketplace_again_after_the_engine_moves(world):
 def test_the_text_of_every_session_stays_short():
     import re
     rules = (ENGINE / "CLAUDE.md").read_text(encoding="utf-8")
-    assert len(rules) < 9500, "every session of every project loads it: move what is seldom needed elsewhere"
+    assert len(rules) < 7800, "every session of every project loads it: move what is seldom needed elsewhere"
     for skill in (ENGINE / "plugin" / "skills").glob("*/SKILL.md"):
         text = skill.read_text(encoding="utf-8")
         described = re.search(r"(?m)^description: (.*)$", text).group(1)

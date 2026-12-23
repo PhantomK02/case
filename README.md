@@ -63,6 +63,11 @@ With a made-up project, `shop`:
 5. `/case:git-manager commit SHOP-012 and open the PR` checks identity, secrets and the project's rules first.
 6. You accept it with `case.py accept`, and only then is it `done`.
 
+**Small fixes skip most of this.** A clear bug with a small change goes straight to `developer`, which writes a test that fails,
+makes the smallest change that fixes it and says that nobody reviewed it. Security, permissions, payments, stored data,
+migrations, public APIs and projects with the `seal` gate always take the full path, and so does anything you ask to have as
+a task or reviewed.
+
 ## The agents
 
 | Agent | What it does | What it does not do |

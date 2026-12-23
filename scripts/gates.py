@@ -324,6 +324,12 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
 
 # --- acceptance --------------------------------------------------------------------------------------
 
+def pending_criteria(path: Path) -> list[str]:
+    """The boxes of a task that are not ticked, leaving out examples inside code blocks."""
+    text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1", "", path.read_text(encoding="utf-8-sig"))
+    return [m.strip() for m in re.findall(r"(?m)^\s*[-*+] \[ \][ \t]+(\S.*)$", text)]
+
+
 def set_done(project: Project, task_id: str) -> Path:
     """Move a task from review to done, in its file and in the table of project.md."""
     path, fm = find_task(project, task_id)

@@ -40,6 +40,7 @@ session ends up anywhere else, the only command allowed is the `cd` back that th
 |---|---|---|
 | Force push | `git push --force`, `-f`, `--force-with-lease`, `git push origin +main` | `git commit -m "explain git push --force"` |
 | Deleting a drive or the home folder | `rm -rf /`, `rm -rf ~`, `rm -rf C:/` | `rm -rf build` |
+| Deleting the project, its `tasks/`, `research/`, `journal/` or `notes/`, or a repo | `rm -rf .`, `rm tasks/*`, `find . -delete`, `Remove-Item <repo> -Recurse` | `rm -rf build`, `rm tasks/SHOP-012-x.md`, `find . -name '*.pyc' -delete` |
 | Running a download | `curl … \| bash`, `curl … \| python`, `bash <(curl …)`, `iwr … \| iex` | `curl … \| python -m json.tool`, `curl … \| python parse.py` |
 | Printing secrets | `cat .env`, `cat ~/.ssh/id_rsa` | `cat .env.example` |
 | System commands | `shutdown`, `reboot`, `mkfs`, `diskpart` | `grep shutdown src` |
@@ -84,7 +85,8 @@ Antigravity, this does not apply: Claude Code only names the agent for subagents
 
 `hooks/shell_reader.py` splits a Bash or PowerShell command into simple commands and tells apart words, commit
 messages, search patterns, heredocs, inline code and nested commands. It follows `cd`, simple variables and `$(…)`.
-A command it cannot read, for example one with an unclosed quote, gets a stricter search over its whole text, which
+In Git Bash on
+Windows, `/tmp` is your temporary folder. A command it cannot read, for example one with an unclosed quote, gets a stricter search over its whole text, which
 may block something harmless. If the hook itself fails or takes more than 20 seconds, the call is blocked. This needs Claude
 Code 2.1.295 or later; before it, the call goes ahead.
 
@@ -105,6 +107,8 @@ isolation use a container, a virtual machine or a separate user account.
   tools do block it.
 - **Without the `secrets` gate, secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The
   `Read` tool and `grep` can still open an `.env` of the project, and programs can in any case.
+- **A folder deleted in parts,** or by a script or a program, or whose name comes from another command. The hook is not a
+  backup: keep a copy of your vaults.
 - **A download saved first and run later** (`curl -o x.sh …`, then `bash x.sh`) is not detected.
 - **Other destructive git commands** (`reset --hard`, `clean`, deleting branches) are only forbidden by instructions.
   Add a `deny` rule to enforce it.

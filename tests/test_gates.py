@@ -268,6 +268,21 @@ def test_accept(shop, capsys, monkeypatch):
     assert "seal: none" in capsys.readouterr().out
 
 
+def test_accept_shows_what_is_not_ticked(shop, capsys, monkeypatch):
+    task = shop["dir"] / TASK
+    task.write_text(task.read_text(encoding="utf-8") + "\n- [x] done\n- [ ] retries **twice**\n  - [ ] logs it\n- [ ]\n"
+                    "```\n- [ ] an example\n```\n", encoding="utf-8")
+    args = ["accept", "--project", "billing", "--task", "BIL-020"]
+    assert case.main([*args, "--yes"]) == 2  # --yes is for scripts: it does not decide this
+    out = capsys.readouterr()
+    assert "2 criteria not ticked" in out.out and "retries **twice**" in out.out and "example" not in out.out
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    assert case.main(args) == 1 and "status: review\n" in task.read_text(encoding="utf-8")
+    monkeypatch.setattr("builtins.input", lambda _: "bil-020")
+    assert case.main(args) == 0 and "status: done\n" in task.read_text(encoding="utf-8")
+
+
 def test_status_json_does_not_change(shop, capsys):
     import jsonschema
     seal(shop)

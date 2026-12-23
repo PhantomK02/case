@@ -75,8 +75,9 @@ The tests still pass with these faults:
 python scripts/case.py accept --project shop --task SHOP-012
 ```
 
-It shows the task and its seal, asks, and moves the task from `review` to `done` in its file and in the table of
-`project.md`. The safety hook does not let an agent run it. You can also edit the file yourself.
+It shows the task, its seal and the acceptance criteria that are not ticked, asks, and moves the task from `review` to `done` in its file and in the table of
+`project.md`. With criteria not ticked you have to type the task's ID to accept it anyway, and `--yes`, which is for
+scripts, refuses. The safety hook does not let an agent run it. You can also edit the file yourself.
 
 ## Ready and preflight
 
@@ -125,9 +126,11 @@ may share the command with the commit.
 such as `sed -i`, a heredoc or inline Python.
 
 **`secrets`.** The hook refuses to open `.env`, private keys and similar files with `Read`, `Grep` or a command that
-shows their content, and refuses a commit that would add a secret of a known format. Examples (`.env.example`) and files
+shows, packs or sends their content (`base64`, `tar`, `curl -d @.env`…), and refuses a commit that would add a secret of a known format. Examples (`.env.example`) and files
 under `tests/` or `fixtures/` are not affected. A program that reads its own `.env` works as always, and a search over
-a whole folder can still show a line of one that git does not ignore.
+a whole folder can still show a line of one that git does not ignore. `cp .env.example .env` is allowed while there is no
+`.env`. So is `source .env` to run a program, but not in a command that also prints variables (`echo $TOKEN`,
+`printenv`, `set -x`); what that program does with them is not seen.
 
 Known limits:
 

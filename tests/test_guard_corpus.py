@@ -163,3 +163,12 @@ def test_a_crash_of_the_hook_blocks_the_call(world):
     res = subprocess.run([sys.executable, str(ENGINE / "hooks" / "case_guard.py")], input=payload,
                          capture_output=True, text=True, env=env)
     assert res.returncode == 2 and "Blocked by the CASE safety hook" in res.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Git Bash has its own /tmp")
+def test_tmp_is_the_temporary_folder_only_in_git_bash(guard):
+    assert guard("Bash", "echo x > /tmp/x.txt && rm /tmp/x.txt") is None
+    assert guard("Bash", "mkdir -p /tmp/work && cp notes.md /tmp/work/") is None
+    assert guard("PowerShell", "'x' > /tmp/x.txt")                                 # there it is C:/tmp
+    assert guard("Bash", "cat /tmp/case-gemini/payroll/brief.md")                  # another project's
+    assert guard("Bash", "echo x > /tmp/../x.txt")

@@ -13,6 +13,7 @@ It is a guard rail, not a sandbox: a shell command can still reach paths it does
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -81,7 +82,18 @@ SECRET_REASON = "it holds secrets, and this project keeps them from agents ([gat
 # Commands that print what is in a file.
 SHOWS = {"cat", "type", "get-content", "gc", "bat", "less", "more", "head", "tail", "nl", "tac", "grep", "egrep", "fgrep",
          "rg", "select-string", "sls", "findstr", "sed", "awk", "gawk", "cut", "sort", "uniq", "strings", "xxd", "od",
-         "hexdump", "base64", "diff", "jq", "yq", "cp", "copy", "copy-item", "mv", "move", "move-item"}
+         "hexdump", "base64", "base32", "diff", "jq", "yq", "cp", "copy", "copy-item", "mv", "move", "move-item"}
+# Commands that put files into another one, or send them away.
+PACKS = {"tar", "bsdtar", "zip", "7z", "7za", "gzip", "bzip2", "xz", "zstd", "compress-archive", "scp", "rsync"}
+SENDS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
+# Folders of the project that are never deleted whole: nothing else keeps a copy of them.
+KNOWLEDGE = ("tasks", "research", "journal", "notes")
+DELETES = {"rm", "del", "erase", "rmdir", "rd", "remove-item"}
+LISTS = {"ls", "dir", "gci", "get-childitem"}
+RUNS_ANOTHER = {"xargs", "timeout", "nice", "ionice", "stdbuf", "cmd"}
+FIND_RUN = {"-exec", "-execdir", "-ok", "-okdir"}
+FIND_ALL = FIND_RUN | {"-type", "-mindepth", "-maxdepth", "-depth", "-delete", "-print", "-print0"}  # none chooses by name
+CODE_DELETES = re.compile(r"\b(?:rmtree|rmsync|rimraf|rm_rf|rmdir(?:sync)?|fs\.rm)\s*\(\s*(?:[\w.]*path\(\s*)?r?[\"']([^\"'\n]+)[\"']", re.I)
 ACCEPT = re.compile(r"case\.py[\"',\s]+accept\b", re.I)
 HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
 CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
@@ -114,6 +126,12 @@ def block(reason: str) -> None:
     sys.exit(2)
 
 
+def temp_folder(text: str) -> str:
+    """In Git Bash, `/tmp` is the user's temporary folder. Only there: for Python or PowerShell it is `C:/tmp`."""
+    return re.sub(r"^/tmp(?=/|$)", lambda _: tempfile.gettempdir().replace("\\", "/"), text) if GIT_BASH else text
+
+
+GIT_BASH = False  # set by main() for each call
 FOLD = str.lower if os.name == "nt" else (lambda s: s)
 
 
@@ -126,7 +144,7 @@ def norm(text: str) -> str:
 
 
 def resolve(raw: str, cwd: Path) -> Path:
-    s = str(raw).replace("\\", "/")
+    s = temp_folder(str(raw).replace("\\", "/"))
     m = re.match(r"^/([a-zA-Z])/(.*)$", s)
     if m and os.name == "nt":
         s = f"{m.group(1)}:/{m.group(2)}"
@@ -164,6 +182,46 @@ def git_call(words: list[str], at: Path) -> tuple[str, list[str], Path, set[str]
         given.add("alias" if flag in ("-c", "--config-env") and value.lower().startswith("alias.") else flag)
         i += 2 if separate else 1
     return (words[i] if i < len(words) else ""), words[i + 1:], folder, given
+
+
+def braces(text: str) -> list[str]:
+    """`{a,b}/c` as the shell expands it: `a/c` and `b/c`."""
+    m = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", text)
+    return [w for part in m.group(1).split(",") for w in braces(text[:m.start()] + part + text[m.end():])] if m else [text]
+
+
+def without_excluded(words: list) -> list:
+    """The words of a command without the names it is told to leave out (`--exclude=.env`, `zip … -x .env`)."""
+    kept, skip = [], ""
+    for w in words:
+        text = w.text.lower()
+        if skip and (skip == "all" and not text.startswith("-") or skip == "one"):
+            skip = "" if skip == "one" else skip
+            continue
+        skip = ""
+        if re.match(r"^--?(exclude|filter|ignore)", text):
+            skip = "" if "=" in text else "one"
+        elif text == "-x" and kept and sh.base(kept[0].text) == "zip":
+            skip = "all"
+        else:
+            kept.append(w)
+    return kept
+
+
+def sent_files(words: list[str]) -> list[str]:
+    """The files whose content curl, wget or Invoke-WebRequest send."""
+    found = []
+    for i, w in enumerate(words):
+        following = words[i + 1] if i + 1 < len(words) else ""
+        if re.fullmatch(r"-T|--upload-file|--(post|body)-file|-infile", w if w == "-T" else w.lower()):
+            found.append(following)
+        elif m := re.match(r"^(?:-T|--(?:upload|post|body)-file=|-infile:)(.+)$", w):
+            found.append(m.group(1))
+        elif re.match(r"^(-[dF]|--(data|form|json|url-query)\b)", w) or i and re.match(
+                r"^-[a-zA-Z]*[dF]$|^--(data|form|json|url-query)[a-z-]*$", words[i - 1]):
+            if m := re.search(r"(?:^|[=dF]|^[\w.-]+)[@<]([^;,]+)", w):
+                found.append(m.group(1))
+    return [f.strip("\"'") for f in found if f]
 
 
 def find_runs(c) -> list[str]:
@@ -220,6 +278,8 @@ def main() -> None:
     tool = req.get("tool_name", "")
     data = req.get("tool_input") or {}
     cwd = Path(req.get("cwd") or os.getcwd()).resolve()
+    global GIT_BASH
+    GIT_BASH = os.name == "nt" and tool == "Bash"
 
     if "--engine-root" in sys.argv:
         # Installed in the engine's own settings. Developing CASE itself is fine; a project session is not:
@@ -329,6 +389,29 @@ def main() -> None:
     def is_protected(path: Path) -> bool:
         return any(is_within(path, p) for p in protected)
 
+    def is_precious(path: Path) -> bool:
+        """What no command deletes whole: a folder that holds the settings, the knowledge base or a repo."""
+        keep = [*protected, home_dir]
+        if project:
+            keep += [*(project.dir / name for name in KNOWLEDGE), *repos, *(r / ".git" for r in repos)]
+        return any(is_within(k, path) for k in keep)
+
+    def refuse_delete(token: str, at: Path) -> None:
+        for name in braces(token):
+            path = resolve(name, at)
+            gone = [path]
+            if re.search(r"[*?\[]", name):
+                fixed, last = path.parent, path.name
+                gone = [Path(p) for p in glob.glob(str(path))]
+                # `tasks/*` or, in a repo, `*`: everything in a folder is the folder.
+                if not re.search(r"[*?\[]", str(fixed)) and fixed.is_dir() and is_precious(fixed):
+                    there = [p for p in fixed.iterdir() if not p.name.startswith(".")]
+                    if last in ("*", "*.*", "**") or len(there) > 1 and {p.name for p in there} <= {p.name for p in gone}:
+                        gone.append(fixed)
+            if any(is_precious(p) for p in gone):
+                block(f"it would delete {token}, which holds the project's knowledge base, its settings or a whole repo. "
+                      "Name the files to delete, or ask the user to do it")
+
     def names(cmd: str, path: Path) -> bool:
         return re.search(re.escape(norm(path).rstrip("/")) + r"(?=$|[/\s\"';|&)])", cmd) is not None
 
@@ -363,6 +446,10 @@ def main() -> None:
         if "seal" in (project.gates if project else ()) and HIDDEN_COMMIT.search(cmd):
             block("this project commits only sealed code, and this command could not be read: run `git commit` alone, "
                   "with a simple message")
+        if re.search(r"(^|[\s;|&(])(" + "|".join(DELETES) + r")\s", cmd) and not re.search(r"\bgit\s+rm\b", cmd):
+            for token in PATH_WORD.findall(command):
+                if token.strip("\"'") and not token.startswith("-"):
+                    refuse_delete(token.strip("\"'"), cwd)
         if WRITE_VERBS.search(cmd) or re.search(r"\bgit\b[^|;&]*\b(checkout|restore|reset|mv|rm)\b", cmd):
             for token in PATH_WORD.findall(command):
                 token = token.strip("\"'")
@@ -541,17 +628,103 @@ def main() -> None:
         if reviewer:
             check_reviewer(seen)
         check_writes(seen, paths)
+        check_deletes(seen, paths)
         if "done" in gates_on:
             check_done(seen, paths)
         if gates_on & {"seal", "secrets"}:
             check_commit(seen)
         if "secrets" in gates_on:
-            for c, at, values in seen:
-                shown = [w for w in c.words if w.kind == "path"]
-                if not SHOWS & {sh.base(w.text) for w in shown}:
-                    shown = []
-                for token in paths([*shown, *c.inputs], values):
+            check_secrets(seen, paths)
+
+    def check_secrets(seen: list, paths) -> None:
+        from leaks import is_secret_file
+        loads = ""
+        for c, at, values in seen:
+            words = without_excluded([w for w in c.words if w.kind == "path"])
+            programs = {sh.base(w.text) for w in words}
+            h = sh.head(c)
+            if h + 1 < len(c.words) and c.words[h].text in ("source", ".") and is_secret_file(
+                    resolve(expand(c.words[h + 1].text, values), at)):
+                loads = c.words[h + 1].text
+            shown = words if (SHOWS | PACKS) & programs else []
+            if len(shown) > 2 and sh.base(shown[0].text) in COPY_WORDS:
+                # `cp .env.example .env` prepares a repo: it reads the example, and there is nothing to lose.
+                into = next((i + 1 for i, w in enumerate(shown) if re.fullmatch(r"-t|--target-directory|-dest\w*", w.text.lower())), -1)
+                if into < len(shown):
+                    target = resolve(expand(shown[into].text, values), at)
+                    keeps = {"-n", "--no-clobber"} & {w.text for w in shown}
+                    if not target.exists() or target.is_file() and keeps:
+                        shown = [w for w in shown if w is not shown[into]]
+            for token in paths([*shown, *c.inputs], values):
+                refuse_secret(resolve(token, at))
+            if SENDS & programs:
+                for token in sent_files([expand(w.text, values) for w in c.words]):
                     refuse_secret(resolve(token, at))
+        if loads and any(prints_variables(c) for c, *_ in seen):
+            block(f"this command loads {loads} and prints variables, so it would show secrets. Load it and run the "
+                  "program, without printing anything")
+
+    def prints_variables(c) -> bool:
+        words = [w.text for w in c.words]
+        h = sh.head(c)
+        if h >= len(words):
+            return "env" in words
+        if any(w.kind == "shell" and re.search(r"\b(echo|printf)\b.*\$\{?[A-Za-z_]|\bprintenv\b", w.text) for w in c.words):
+            return True
+        name, args = sh.base(words[h]), words[h + 1:]
+        if name in ("echo", "printf"):
+            return any(re.search(r"\$\{?!?[A-Za-z_]", a) for a in args)
+        if name == "set":
+            return not args or any(re.match(r"^-[a-z]*[xv]|^(xtrace|verbose)$", a) for a in args)
+        return name == "printenv" or name in ("export", "declare", "typeset") and (
+            not args or any(re.match(r"^-[a-zA-Z]*p", a) for a in args))
+
+    def check_deletes(seen: list, paths) -> None:
+        """Deleting the project's folder, its knowledge base or a repo. There is no other copy of the first two."""
+        def whole(args: list[str]) -> list[str]:
+            """The folders `find` starts from, when nothing in it chooses which files."""
+            n = next((i for i, a in enumerate(args) if a.startswith("-") or a in ("(", "!")), len(args))
+            end = next((i for i, a in enumerate(args) if a in FIND_RUN), len(args))
+            chosen = any(a.startswith("-") and a not in FIND_ALL and args[i + 1:i + 2] != ["*"] for i, a in enumerate(args[:end]))
+            return [] if chosen else args[:n] or ["."]
+
+        before, loops = None, {}
+        for c, at, values in seen:
+            here = {**values, "PWD": str(at), "pwd": str(at)}
+            h = sh.head(c)
+            program = sh.base(c.words[h].text) if h < len(c.words) else ""
+            args = [expand(w.text, here) for w in c.words[h + 1:]]
+            piped, before = before if before and before[0] == c.pipeline else None, (c.pipeline, at, program, args)
+            if program == "for" and args[1:2] == ["in"]:
+                loops[args[0]] = args[2:]
+            if program == "find":
+                if "-delete" in args or any(a in FIND_RUN and sh.base(b) in DELETES for a, b in zip(args, args[1:])):
+                    for start in whole(args):
+                        refuse_delete(start, at)
+                continue
+            words = [w for w in c.words if w.kind == "path" or program == "cmd"]
+            texts = [sh.base(w.text) for w in words]
+            verb = next((i for i, t in enumerate(texts) if t in DELETES), None)
+            if verb is None or program not in DELETES | RUNS_ANOTHER:
+                continue
+            if any(re.match(r"^-(include|filter)\b", t) for t in texts):  # PowerShell: only the names that match
+                continue
+            targets = [w for w in words[verb + 1:] if not w.text.startswith("-")]
+            tokens = paths([w for w in targets if not w.subs], here)
+            tokens += [w.text.replace("$()", at.as_posix()) for w in targets  # the reader leaves `$()` where `$(pwd)` was
+                       if [[x.text for x in s.words] for s in w.subs] == [["pwd"]]]
+            for token in tokens:
+                name = next((n for n in loops if re.search(rf"\$(\{{{n}\}}|{n}\b)", token)), None)
+                for value in loops[name] if name else [""]:
+                    refuse_delete(re.sub(rf"\$(\{{{name}\}}|{name}\b)", lambda _: value, token) if name else token, at)
+            if piped and not targets:  # `ls | xargs rm -rf`, `Get-ChildItem | Remove-Item`
+                _, folder, lister, given = piped
+                if lister == "find":
+                    for start in whole(given):
+                        refuse_delete(start, folder)
+                elif lister in LISTS and not any(re.match(r"^-(include|filter)\b", a.lower()) for a in given):
+                    for token in [a for a in given if not a.startswith("-")] or ["."]:
+                        refuse_delete(token if re.search(r"[*?\[]", token) else token.rstrip("/\\") + "/*", folder)
 
     def check_reviewer(seen: list) -> None:
         """What an agent that only reports may not run, besides writing with the commands check_writes knows."""
@@ -678,6 +851,8 @@ def main() -> None:
             above = re.match(r"^(\.\.([/\\]|$)|~([/\\]|$)|[A-Za-z]:[/\\])", token) is not None
             if reaches_foreign(resolve(globbed(token) if above else token, at), listing=above):
                 block(f"the command reaches outside {where} ({token}); stay inside it")
+        for token in CODE_DELETES.findall(code):
+            refuse_delete(token.replace("\\\\", "\\"), at)
         if CODE_WRITE.search(code):
             for token in CODE_WORD.findall(code):
                 if is_protected(resolve(token.replace("\\\\", "\\"), at)):

@@ -291,7 +291,9 @@ FETCHERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmetho
 def base(text: str) -> str:
     """`/usr/bin/python3.12` and `python.exe` are both `python`."""
     name = text.replace("\\", "/").rsplit("/", 1)[-1].lower() if text not in (".", "/") else text
-    return re.sub(r"(?<=[a-z])[\d.]+$", "", name.removesuffix(".exe"))
+    name = name.removesuffix(".exe")
+    plain = re.sub(r"(?<=[a-z])[\d.]+$", "", name)
+    return plain if plain in SHELLS | INTERPRETERS else name  # but `base64` is not `base`
 
 
 def head(cmd: Command) -> int:

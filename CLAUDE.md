@@ -26,7 +26,7 @@ Then, and only then, it may call the others that its work needs.
 
 Working directly:
 
-- **A bug** starts with one test that fails because of it. Make the smallest change that does what was asked, and nothing more.
+- **A bug** gets one test that covers it, written before or after the fix. Make the smallest change that does what was asked, and nothing more.
 - Run the tests of what you touch while you work, and the repo's `test_command` once at the end. Say what they gave.
 - With a task ID, read the task first and leave the result in its **Current state** and **Progress**.
 - If it touches security, permissions, payments, stored data, migrations or a public API, say at the end that nobody has

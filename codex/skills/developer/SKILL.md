@@ -43,8 +43,7 @@ The session works on one project: the current folder.
 
 ### While implementing
 
-- **Fixing a bug starts with a test that fails because of it.** See it fail, then fix the code. If it cannot be
-  tested here, say why.
+- **A bug fix carries a test that covers it**, written before or after the fix. If it cannot be tested here, say why.
 - Make the smallest change that meets the spec, with its tests.
 - Follow the repo's style, structure and conventions; reuse what already exists.
 - Respect Out of scope and Constraints. Anything worth doing that you notice on the way is noted as a proposal,

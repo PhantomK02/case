@@ -176,16 +176,16 @@ pasan en Linux; en macOS no se ha probado.
 ```text
 git clone https://github.com/PhantomK02/case.git CASE
 cd CASE
-cp config.example.toml config.toml      # pon tus vaults y borra los que no vayas a usar
-python scripts/case.py setup            # instala el plugin case, desactivado salvo en los espacios de CASE
-python scripts/case.py project new shop --vault personal --name "Shop" --prefix SHOP
-python scripts/case.py sync
-python scripts/case.py trust --project shop --yes
-python scripts/case.py check            # "0 problem(s)" cuando cada vault tenga un proyecto
+cd ruta/a/tu/repo
+python ruta/a/CASE/scripts/case.py init
 ```
 
-Añade los repos del proyecto a su `project.toml` y vuelve a ejecutar `case.py sync`. Después abre Claude Code en la
-carpeta que imprime `python scripts/case.py workspace --project shop` y empieza con:
+`init` detecta el comando de tests, la rama base, el proveedor de git y el email de los commits, te deja corregirlos y
+enseña lo que va a crear antes de escribir nada. Pregunta aparte antes de instalar el plugin y de marcar la carpeta del
+proyecto como de confianza. También instala `casectl`, la forma corta de `python …/scripts/case.py`, en `~/.local/bin`.
+Los pasos sueltos están en el [README en inglés](README.md#install).
+
+Después abre Claude Code en la carpeta del proyecto, que imprime `casectl workspace --project shop`, y empieza con:
 
 ```text
 /case:pm carga el contexto

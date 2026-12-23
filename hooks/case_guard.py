@@ -77,7 +77,7 @@ REVIEWER_GIT = GIT_LOOKS | {"blame", "cat-file", "check-ignore", "describe", "di
                             "grep", "ls-files", "ls-tree", "merge-base", "name-rev", "range-diff", "rev-list", "shortlog", "version"}
 REVIEWER_WORDS = {"ln", "dd", "patch", "unlink", "chmod", "chown", "install", "shred", "-delete", "-fprint", "-fprintf"}
 REVIEWER_REASON = "this agent only reports: it writes nothing but temporary files. Put it in your answer instead"
-SELF_SEAL = re.compile(r"case\.py\b.*\bseal\b.*--app", re.I)
+SELF_SEAL = re.compile(r"(?:case\.py|casectl)\b.*\bseal\b.*--app", re.I)
 SECRET_REASON = "it holds secrets, and this project keeps them from agents ([gates] secrets). Ask the user what you need to know"
 # Commands that print what is in a file.
 SHOWS = {"cat", "type", "get-content", "gc", "bat", "less", "more", "head", "tail", "nl", "tac", "grep", "egrep", "fgrep",
@@ -94,7 +94,9 @@ RUNS_ANOTHER = {"xargs", "timeout", "nice", "ionice", "stdbuf", "cmd"}
 FIND_RUN = {"-exec", "-execdir", "-ok", "-okdir"}
 FIND_ALL = FIND_RUN | {"-type", "-mindepth", "-maxdepth", "-depth", "-delete", "-print", "-print0"}  # none chooses by name
 CODE_DELETES = re.compile(r"\b(?:rmtree|rmsync|rimraf|rm_rf|rmdir(?:sync)?|fs\.rm)\s*\(\s*(?:[\w.]*path\(\s*)?r?[\"']([^\"'\n]+)[\"']", re.I)
-ACCEPT = re.compile(r"case\.py[\"',\s]+accept\b", re.I)
+CASE = r"(?:case\.py|casectl(?:\.cmd)?)[\"',\s]+"
+ACCEPT = re.compile(CASE + r"accept\b", re.I)
+USER_ONLY = re.compile(CASE + r"(init|trust|evaluate|history\b[^\n;|&]*\s[\"']?--(?:on|restore))\b", re.I)
 HIDDEN_COMMIT = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b", re.I)
 CODE_CLOSES = re.compile(r"\b(status|review|in_progress)\b.{0,80}\bdone\b", re.I | re.S)
 DONE_LINE = re.compile(r"(?im)^\s*status:\s*[\"']?done\b")
@@ -342,6 +344,7 @@ def main() -> None:
         # a command that `case.py verify` would later run outside it.
         protected = [project.dir / ".claude", project.dir / ".agents", project.dir / "CLAUDE.md",
                      project.dir / "GEMINI.md", project.dir / "project.toml", project.dir / ".case"]
+    foreign += [v.history for v in vaults if v.history]  # old versions of every project of the vault
     reviewer = str(req.get("agent_type") or "") if project else ""
     if reviewer not in REVIEWERS:
         reviewer = ""
@@ -430,11 +433,22 @@ def main() -> None:
         if becomes_done(path, text):
             block(ACCEPT_REASON)
 
+    def check_user_only(text: str) -> None:
+        if m := USER_ONLY.search(text):
+            block(f"only the user runs `casectl {m.group(1).split()[0]}`: ask them to, in their own terminal")
+        def plain(raw: str) -> str:
+            return " ".join(re.sub(r"[\"',]", " ", norm(raw)).split())
+        for repo in (project.repos if project else []):
+            if repo.eval and re.search(rf"(^|[ /]){re.escape(plain(repo.eval.command))}( |$)", plain(text)):
+                block("an evaluation may cost money, so only the user starts it: ask them to run `casectl evaluate <ID>` in "
+                      "their own terminal")
+
     def strict_shell(command: str) -> None:
         """The whole text is suspect: used when the command could not be read."""
         cmd = norm(command)
         if ACCEPT.search(cmd):
             block(ACCEPT_REASON)
+        check_user_only(cmd)
         if reviewer and (WRITE_VERBS.search(cmd) or SELF_SEAL.search(cmd)):
             block(f"this command could not be read, and {REVIEWER_REASON}")
         if "secrets" in gates_on:
@@ -562,6 +576,9 @@ def main() -> None:
                         block(reason)
         if ACCEPT.search(norm(visible)) or any(ACCEPT.search(norm(t)) for c in every for t in code_of(c)):
             block(ACCEPT_REASON)
+        whole = [" ".join(w.text for w in c.words if w.kind != "text") for c in every]
+        for text in [visible, *whole, *(t for c in every for t in code_of(c))]:
+            check_user_only(norm(text))
         if reviewer and (SELF_SEAL.search(norm(visible)) or any(SELF_SEAL.search(norm(t)) for c in every for t in code_of(c))):
             block("a reviewer does not seal its own review: give the verdict and the fingerprint, and pm seals them")
         for rule in (project.rules if project else []):

@@ -91,8 +91,8 @@ technical spec, how to verify it, `repo` and `branch`. For code, delegate the br
   and short result). Old entries are never edited.
 - Valid moves: `backlog → in_progress | superseded`; `in_progress → blocked | review | superseded`;
   `blocked → in_progress`; `review → done | in_progress`. Only the user moves a task to `done`: when it is
-  in `review`, give them the command `python "<engine folder>/scripts/case.py" accept --project <slug> --task <ID>` for
-  their own terminal. Never run it yourself.
+  in `review`, give them the command `casectl accept <ID>` for their own terminal (without `casectl`:
+  `python "<engine folder>/scripts/case.py" accept --task <ID>`). Never run it yourself.
   `superseded` needs `superseded_by: <ID>`.
 - Update `updated` and the task's row in `project.md`.
 
@@ -136,6 +136,8 @@ result and the findings table.` For a `red-team` audit without Gemini, use type 
 
 **Seal an approval.** With the verdict `approve`, record exactly what was reviewed:
 `python "$CASE_HOME/scripts/case.py" seal --task <ID> --approve --reviewed <fingerprint from the review> --reviewer "<who (model)>"`.
+If it answers that the change has no evaluation, or one below the minimum, the task stays unsealed: give the user
+`casectl evaluate <ID>` for their own terminal, since it may cost money, and never run the evaluation yourself.
 If it answers that the code is not the one reviewed, the new change needs a review: never seal a fingerprint that no
 reviewer gave. Never write in `.case/` by hand.
 

@@ -11,6 +11,7 @@ path = "../case-vault-personal"
 id = "work"
 name = "Work"
 path = "../case-vault-work"
+# history = "../case-history/work"  # optional: old versions of its files, outside the vault (casectl history --on work)
 
 # The hub is the workspace for what spans projects: briefings and the close of the day across projects.
 # It reads every vault and writes only in its own folder.

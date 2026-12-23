@@ -59,6 +59,7 @@ def ready(project: Project, task_id: str) -> list[str]:
 def preflight(project: Project, task_id: str, name: str | None = None, base: str | None = None) -> tuple[list[str], list[str]]:
     """(what stops the commit, what to look at before it)"""
     repo, _ = task_repo(project, task_id, name)
+    base = base or repo.base or None
     root = top_folder(repo.path)
     stops, notes = [], []
     email = try_git(root, "config", "user.email")
@@ -73,7 +74,7 @@ def preflight(project: Project, task_id: str, name: str | None = None, base: str
         stops.append("the repo is not on a branch")
     elif task_mark.search(branch):
         stops.append(f"the branch name '{branch}' carries a task ID")
-    elif branch == (base_name(root) or "").removeprefix("origin/"):
+    elif branch == (base_name(root, base) or "").removeprefix("origin/"):
         notes.append(f"this is the base branch ('{branch}')")
     start = base_commit(root, base)
     if base_name(root, base):

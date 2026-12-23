@@ -86,6 +86,16 @@ def _entries(raw: str) -> dict[str, str]:
     return out
 
 
+def hashes(folder: Path, files: list[str]) -> dict[str, str]:
+    """{file: hash of its content on disk}, with the rules git applies to line endings."""
+    odd = {f for f in files if f.startswith('"') or re.search(r"[\r\n]", f)}  # --stdin-paths misreads these names
+    out = {f: git(folder, "hash-object", "--", f).strip() for f in odd}
+    if rest := [f for f in files if f not in odd]:  # one call: a process per file would take minutes with thousands
+        found = git(folder, "hash-object", "--stdin-paths", stdin="".join(f"{f}\n" for f in rest)).split()
+        out |= dict(zip(rest, found, strict=True))
+    return out
+
+
 def changed_files(repo: Path, base: str) -> dict[str, str]:
     """Every file whose content differs from `base`: committed, staged, unstaged and new ones not ignored by git.
 
@@ -153,7 +163,7 @@ def load_seals(project: Project, task_id: str) -> dict[str, dict]:
 
 
 def current_state(project: Project, task_id: str, repo: Repo, base: str | None = None) -> tuple[str, dict[str, str]]:
-    start = base_commit(repo.path, base)
+    start = base_commit(repo.path, base or repo.base)
     files = changed_files(repo.path, start)
     return start, files
 
@@ -176,6 +186,9 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
     if fingerprint(start, files) != reviewed:
         raise CaseError(f"the code is not the one that was reviewed: its fingerprint was {reviewed} and now it is "
                         f"{fingerprint(start, files)}. Review the current change")
+    import evals
+    if problem := evals.missing(project, repo, files):
+        raise CaseError(f"not sealed: {problem}")
     checks = []
     if repo.test_command:
         code = run_quietly(repo.test_command, repo.path, timeout, {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -186,7 +199,7 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
         if changed_files(repo.path, start) != files:
             raise CaseError("not sealed: running the tests changed files of the repo; ignore them in git or remove them")
     seal = {"fingerprint": reviewed, "base": start, "files": files, "reviewer": reviewer, "verdict": "approve",
-            "checks": checks, "sealed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+            "checks": checks, "eval": evals.current(project, repo), "sealed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
     path = seal_path(project, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"schema": 1, "task": task_id, "repos": {**load_seals(project, task_id), repo.name: seal}}
@@ -194,11 +207,11 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
     return seal
 
 
-def run_quietly(command: str, cwd: Path, timeout: float, env: dict | None = None) -> int | None:
+def run_quietly(command: str, cwd: Path, timeout: float, env: dict | None = None, show: bool = False) -> int | None:
     """Exit code of a shell command, or None if it ran out of time; then its child processes are stopped too."""
     group = {} if os.name == "nt" else {"start_new_session": True}
-    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, env=env, **group)
+    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, env=env,
+                            **{} if show else {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}, **group)
     try:
         return proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -217,9 +230,13 @@ def seal_report(project: Project, task_id: str, name: str | None = None, base: s
     lines = [f"{task_id} in '{repo.name}': {len(files)} changed file(s)", f"fingerprint: {fingerprint(start, files)}"]
     seal = load_seals(project, task_id).get(repo.name)
     if not seal:
+        import evals
+        lines += [f"evaluation: {p}"] if (p := evals.missing(project, repo, files)) else []
         return 1, "\n".join([*lines, "seal: none"])
     tests = ", ".join(f"{c['command']} (exit {c['exit']})" for c in seal["checks"]) or "the repo has no test_command"
     who = f"reviewed by {seal['reviewer']} on {seal['sealed_at'][:16].replace('T', ' ')}; tests: {tests}"
+    if ev := seal.get("eval"):
+        who += f"; evaluation: {ev['score']:g} over {ev['cases']} cases"
     problems = seal_problems(repo, seal)
     if problems:
         return 1, "\n".join([*lines, f"seal: EXPIRED ({who})", *(f"  {p}" for p in problems[:20])])
@@ -293,11 +310,7 @@ def commit_problem(project: Project, folder: Path, adds: list[tuple[Path, list[s
             added |= {f for f in tracked | new if is_within((root / f).resolve(), target)}
     going |= {f: DELETED for f in added}
     present = [f for f in sorted(added) if (root / f).is_file()]
-    odd = [f for f in present if f.startswith('"') or re.search(r"[\r\n]", f)]  # --stdin-paths misreads these names
-    going |= {f: git(root, "hash-object", "--", f).strip() for f in odd}
-    if present := [f for f in present if f not in odd]:  # one call: a process per file would take minutes with thousands
-        hashes = git(root, "hash-object", "--stdin-paths", stdin="".join(f"{f}\n" for f in present)).split()
-        going |= dict(zip(present, hashes, strict=True))
+    going |= hashes(root, present)
     if not going:
         return None
     if "secrets" in checks:

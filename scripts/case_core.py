@@ -8,6 +8,7 @@ The slug is the folder name; it must be unique across all vaults.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -40,6 +41,17 @@ class Vault:
     id: str
     name: str
     path: Path
+    history: Path | None = None  # where case.py history keeps old versions, outside the vault
+
+
+@dataclass(frozen=True)
+class Eval:
+    """How a repo measures the quality of its prompts, models or retrieval: [repos.eval] in project.toml."""
+    command: str
+    paths: tuple[str, ...]
+    min_score: float
+    max_usd: float
+    usd: float | None = None  # what a run costs, until there is one to look at
 
 
 @dataclass(frozen=True)
@@ -47,6 +59,8 @@ class Repo:
     name: str
     path: Path
     test_command: str = ""
+    base: str = ""
+    eval: Eval | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +113,10 @@ def load_vaults(path: Path | None = None) -> list[Vault]:
         vpath = Path(raw["path"]).expanduser()
         if not vpath.is_absolute():
             vpath = path.parent / vpath
-        vaults.append(Vault(vid, str(raw.get("name") or vid), vpath.resolve()))
+        history = _abs(raw["history"], path.parent) if raw.get("history") else None
+        if history and (is_within(history, vpath.resolve()) or is_within(vpath.resolve(), history)):
+            raise CaseError(f"{path.name}: the history of vault '{vid}' must be outside the vault")
+        vaults.append(Vault(vid, str(raw.get("name") or vid), vpath.resolve(), history))
     if not vaults:
         raise CaseError(f"{path.name} defines no [[vaults]]")
     return vaults
@@ -189,6 +206,10 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
             problems.append(f"duplicate repo name '{repo['name']}'")
         if not isinstance(repo.get("test_command", ""), str):
             problems.append(f"repos[{i}].test_command must be a string")
+        if not isinstance(repo.get("base", ""), str):
+            problems.append(f"repos[{i}].base must be the name of a branch")
+        if "eval" in repo:
+            problems += [f"repos[{i}].eval{p}" for p in _eval_problems(repo["eval"])]
         names.add(repo.get("name"))
     for i, rule in enumerate(data.get("rules", [])):
         if not rule.get("text"):
@@ -201,6 +222,25 @@ def validate_project_data(data: dict, slug: str) -> list[str]:
             except re.error as exc:
                 problems.append(f"rules[{i}].deny '{pattern}': {exc}")
     return problems
+
+
+def _eval_problems(raw: object) -> list[str]:
+    def number(value: object) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(raw, dict):
+        return [" must be a table"]
+    out = [f".{k} is not known" for k in sorted(raw.keys() - {"command", "paths", "min_score", "max_usd", "usd"})]
+    if not isinstance(raw.get("command"), str) or not raw["command"].strip():
+        out.append(".command is required")
+    if not isinstance(raw.get("paths"), list) or not raw["paths"] or not all(isinstance(p, str) and p for p in raw["paths"]):
+        out.append(".paths must list the files that need an evaluation when they change")
+    if not number(raw.get("min_score")):
+        out.append(".min_score must be a number")
+    if not number(raw.get("max_usd")) or raw["max_usd"] < 0:
+        out.append(".max_usd must be 0 or more")
+    if "usd" in raw and (not number(raw["usd"]) or raw["usd"] < 0):
+        out.append(".usd must be 0 or more")
+    return out
 
 
 def load_project(vault: Vault, folder: Path) -> Project:
@@ -216,7 +256,9 @@ def load_project(vault: Vault, folder: Path) -> Project:
     for raw in data.get("repos", []):
         rpath = Path(raw["path"]).expanduser()
         repos.append(Repo(raw["name"], (rpath if rpath.is_absolute() else folder / rpath).resolve(),
-                          raw.get("test_command", "").strip()))
+                          raw.get("test_command", "").strip(), raw.get("base", "").strip(),
+                          Eval(ev["command"].strip(), tuple(ev["paths"]), ev["min_score"], ev["max_usd"], ev.get("usd"))
+                          if (ev := raw.get("eval")) else None))
     rules = [Rule(r["text"], r.get("level", "info"), tuple(r.get("deny", []))) for r in data.get("rules", [])]
     return Project(
         slug=folder.name, name=data["name"].strip(), prefix=data["prefix"],

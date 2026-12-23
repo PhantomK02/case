@@ -1,5 +1,7 @@
 """Tells external viewers which agent is working (`<temp>/case-live/<project>.json`).
 
+At the end of a turn it also saves the project's history, if its vault has one (`case.py history`).
+
 A Claude Code hook that only informs: it runs in the background, apart from the safety hook, and never blocks a call.
 It writes when a Skill or an Agent starts and clears when the Agent or the turn ends. If the end is never seen (an
 interrupted turn), viewers let the status expire.
@@ -14,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from case_core import AGENTS, clear_live_status, live_status_path, write_live_status  # noqa: E402
+from case_core import AGENTS, clear_live_status, find_project, live_status_path, write_live_status  # noqa: E402
 
 TASK_ID_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{3})\b")
 SKILL_LIVE_MESSAGES = {
@@ -83,6 +85,11 @@ def main() -> None:
         record(slug, req.get("tool_name", ""), req.get("tool_input") or {})
     elif (req.get("tool_response") or {}).get("status") != "async_launched":  # that agent is still working
         clear(slug)
+    if req.get("hook_event_name") == "Stop":
+        import history
+        project = find_project(slug)
+        if project.vault.history:
+            history.save(project)
 
 
 if __name__ == "__main__":

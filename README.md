@@ -163,16 +163,30 @@ on Linux; macOS has not been tested.
 ```text
 git clone https://github.com/PhantomK02/case.git CASE
 cd CASE
+cd path/to/your/repo
+python path/to/CASE/scripts/case.py init
+```
+
+`init` finds the test command, the base branch, the git provider and the commit email, lets you correct them, and shows
+what it will create before writing anything. It asks separately before installing the plugin and before marking the
+project's folder as trusted. It also installs `casectl`, the short form of `python …/scripts/case.py`, in `~/.local/bin`.
+
+<details><summary>Step by step, without <code>init</code></summary>
+
+```text
 cp config.example.toml config.toml      # then set your vaults; delete the ones you will not use
-python scripts/case.py setup            # installs the case plugin, disabled except in CASE workspaces
+python scripts/case.py setup            # installs casectl and the case plugin, disabled except in CASE workspaces
 python scripts/case.py project new shop --vault personal --name "Shop" --prefix SHOP
 python scripts/case.py sync
 python scripts/case.py trust --project shop --yes
 python scripts/case.py check            # "0 problem(s)" once every vault has a project
 ```
 
-Add the project's repos to its `project.toml` and run `case.py sync` again. Then open Claude Code in the folder that
-`python scripts/case.py workspace --project shop` prints, and start with:
+Add the project's repos to its `project.toml` and run `case.py sync` again.
+
+</details>
+
+Then open Claude Code in the project's folder, which `casectl workspace --project shop` prints, and start with:
 
 ```text
 /case:pm load the context
@@ -184,6 +198,7 @@ requests read `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN` (Cloud) or `BITBUCKET_
 ## Command line
 
 ```text
+case.py init                          set up CASE for the repo you are in, asking first
 case.py status --json [--project P]   read-only state for dashboards (schema in schemas/status.schema.json)
 case.py workspace --project P         the project's folder
 case.py sync [--project P]            regenerate workspace files and the hub
@@ -197,6 +212,8 @@ case.py secrets [--repo R] [--commits N]  look for secrets in past commits (neve
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
 case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
 case.py accept --task T               for you: move a task from review to done
+case.py evaluate --task T             for you: run the repo's evaluation of its prompts or models (may cost money)
+case.py history [PATH] [--restore]    old versions of a project's folder, if you turn it on (--on VAULT)
 case.py demo [--pause SECONDS]        see the checks work on a made-up project (no model, nothing to configure)
 case.py setup                         install or update the plugin
 case.py trust --project P --yes       mark a workspace as trusted in Claude Code

@@ -176,7 +176,7 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
         raise CaseError(f"repo '{repo.name}' has no test_command in project.toml")
     began = time.monotonic()
     root = top_folder(repo.path)
-    start = base_commit(repo.path, base)
+    start = base_commit(repo.path, base or repo.base)
     paths = [p for p, content in sorted(changed_files(repo.path, start).items())
              if p.endswith(".py") and content != "deleted" and not is_test(p)]
     groups = {p: faults((root / p).read_bytes(), p, changed_lines(root, start, p)) for p in paths}

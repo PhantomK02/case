@@ -22,7 +22,7 @@ and cannot block anything. After an interrupted turn nothing clears it: viewers 
 | The session's own Claude memory | yes | yes, with any tool |
 | The session's own transcript and saved tool results | yes | no |
 | The CASE engine | yes | no |
-| Other projects, their repos, other vaults, the hub, other projects' memory | no | no |
+| Other projects, their repos, other vaults, the hub, other projects' memory, the vaults' history | no | no |
 | Anywhere else | not with the file tools; see the limits for the shell | no |
 
 `.case/`, where `case.py` keeps the review seals, can be read but not written.
@@ -70,7 +70,8 @@ The rule does not see text that the command only carries, such as a commit messa
 ### Gates
 
 Three optional checks, off by default: `git commit` only with a valid review seal, `done` only by you, and no secrets
-opened or committed. Regardless of them, an agent cannot run `case.py accept`. See
+opened or committed. Regardless of them, an agent cannot run `case.py accept`,
+`init`, `trust`, `evaluate`, `history --on` or `history --restore`, nor the evaluation command of a repo. See
 [verification.md](verification.md#the-gates).
 
 ### Agents that only report

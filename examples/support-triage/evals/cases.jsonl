@@ -1,0 +1,20 @@
+{"message": "I was charged twice this month", "team": "billing"}
+{"message": "Can I get a refund?", "team": "billing"}
+{"message": "The invoice has the wrong company name", "team": "billing"}
+{"message": "Send me the receipt for March", "team": "billing"}
+{"message": "Why did the price go up?", "team": "billing"}
+{"message": "I paid but the order says pending", "team": "billing"}
+{"message": "There is a charge I do not recognise", "team": "billing"}
+{"message": "My parcel has not arrived", "team": "delivery"}
+{"message": "The courier left it with a neighbour", "team": "delivery"}
+{"message": "The tracking page shows nothing", "team": "delivery"}
+{"message": "I need to change the shipping address", "team": "delivery"}
+{"message": "The package was open", "team": "delivery"}
+{"message": "How long does shipping take?", "team": "delivery"}
+{"message": "It says arrived, but it is not here", "team": "delivery"}
+{"message": "I forgot my password", "team": "account"}
+{"message": "The login page gives an error", "team": "account"}
+{"message": "Change the email of my profile", "team": "account"}
+{"message": "Please delete my data", "team": "account"}
+{"message": "How do I turn off the newsletter?", "team": "account"}
+{"message": "The code by email never comes and I paid for this", "team": "account"}

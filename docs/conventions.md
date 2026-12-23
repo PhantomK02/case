@@ -90,6 +90,7 @@ commit_email = "me@example.com"
 name = "billing"
 path = "../../../repos/billing"     # relative to the project folder, or absolute
 test_command = "python -m pytest -q"  # run by case.py verify inside the repo
+base = "develop"                      # optional: the branch the work starts from (default: origin/HEAD, main…)
 
 [[rules]]
 text = "No push except for production deploys"

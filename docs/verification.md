@@ -69,6 +69,32 @@ The tests still pass with these faults:
   with a program in the repo, such as `.venv/bin/python`, does work.
 - A fault nobody notices is a hint, not a verdict: some changes make no difference to the result.
 
+## Evaluations
+
+For a repo with prompts, a model or retrieval, passing tests do not say whether the answers got worse. If the repo has an
+evaluation, CASE can ask for it before a seal. Put this right under its `[[repos]]` in `project.toml` (TOML gives it to
+the last repo above it):
+
+```toml
+[repos.eval]
+command = "python evals/run.py"
+paths = ["prompts/**", "rag/**", "evals/**"]  # a change here needs an evaluation; include the cases
+min_score = 0.85
+max_usd = 0.50   # it does not start if the estimate is higher
+usd = 0.30       # optional: what the first run will cost
+```
+
+The command writes `{"score": 0.91, "cases": 40, "cost_usd": 0.31}` to the file named in `CASE_EVAL_OUT`.
+`casectl evaluate SHOP-012` shows the estimate, asks, runs it and keeps the result. A change in `paths` is not sealed
+without a result for that exact content that reaches `min_score`; a change elsewhere does not ask for a new one. Sealing
+never starts an evaluation, and the safety hook does not let an agent start it, with `evaluate` or with the command as
+written in `project.toml`. [`examples/support-triage`](../examples/support-triage) is a made-up repo to try it for free.
+
+- **Noise.** With 40 cases and 90% right, chance alone moves the score by about 9 points. A minimum catches big drops only.
+- **Cost.** CASE cannot stop a run halfway because of its cost: that limit belongs to your tool.
+- **What it does not see:** a model or an index that changes outside `paths`, such as an environment variable or a
+  dependency. It also trusts the numbers the command writes.
+
 ## Acceptance
 
 ```text
@@ -104,6 +130,26 @@ secret still is. A line with `pragma: allowlist secret` is skipped: use it for m
 
 Only known formats are found (private keys; AWS, GitHub, GitLab, Atlassian, Google, Slack and `sk-` keys) plus likely
 ones: a password in a URL or a literal given to a name such as `password`. Files over 1 MB and binaries are not read.
+
+## History
+
+The vault is not a git repo, so nothing keeps the old versions of tasks and notes. `history` does, if you turn it on:
+
+```text
+casectl history --on work                           # once, for a vault
+casectl history --project shop                       # versions, with the files of each one
+casectl history tasks/SHOP-012-x.md --restore --project shop
+```
+
+A version is saved at the end of each Claude Code turn that changed something, in a git store per project, outside the
+vault and without a remote. `--restore` brings back the last version before the current one, or the one given with
+`--at`, and saves the current state first. Only you can restore, and agents cannot read the store.
+
+Files over 1 MB, secrets and code repos are left out. Antigravity does not save at the end of a turn: its changes go into
+the next version, or use `--save`. `case.py check` says if the last version could not be saved.
+
+It is kept in `case-history`, next to the vault, or in the folder given with `--folder`. It undoes mistakes. It does not
+survive a broken disk, unless that folder is on another one.
 
 ## The gates
 

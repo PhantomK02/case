@@ -11,6 +11,7 @@ import pytest
 from conftest import write
 
 import case
+import reviewers
 import codex_review
 from case_core import CaseError, load_codex
 
@@ -89,7 +90,7 @@ def test_ask_runs_codex_read_only_after_checking_its_sandbox(world, fake_codex, 
     for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--json"):
         assert flag in turn["args"]
     assert "Refute it, señor." in turn["prompt"] and "# refuter" in turn["prompt"] and "You are Codex" in turn["prompt"]
-    assert not any(case.brief_folder(case.find_project("billing")).iterdir())  # nothing is left behind
+    assert not any(reviewers.brief_folder(case.find_project("billing")).iterdir())  # nothing is left behind
 
 
 def test_the_profile_reads_the_project_and_nothing_else(world, fake_codex):
@@ -119,7 +120,7 @@ def test_only_the_research_role_searches_the_web(world, fake_codex):
 ])
 def test_without_a_sandbox_that_works_the_model_is_never_called(world, fake_codex, monkeypatch, capsys, mode, reason):
     monkeypatch.setenv("FAKE_CODEX_MODE", mode)
-    assert ask() == case.GEMINI_UNAVAILABLE
+    assert ask() == reviewers.GEMINI_UNAVAILABLE
     assert reason in capsys.readouterr().err
     assert [c["args"][0] for c in calls(fake_codex)] == ["sandbox"]
 
@@ -127,14 +128,14 @@ def test_without_a_sandbox_that_works_the_model_is_never_called(world, fake_code
 def test_the_check_notices_that_nothing_is_enforced(world, fake_codex, monkeypatch, capsys):
     """The real script of the check, run with no sandbox around it: it reads the outside file and it writes."""
     monkeypatch.setenv("FAKE_CODEX_MODE", "real_shell")
-    assert ask() == case.GEMINI_UNAVAILABLE
+    assert ask() == reviewers.GEMINI_UNAVAILABLE
     assert "read outside the project and read files that hold secrets and write" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("mode,reason", [("quota", "usage limit reached"), ("cut", "error=")])
 def test_a_turn_that_does_not_finish_is_not_an_answer(world, fake_codex, monkeypatch, capsys, mode, reason):
     monkeypatch.setenv("FAKE_CODEX_MODE", mode)
-    assert ask() == case.GEMINI_UNAVAILABLE
+    assert ask() == reviewers.GEMINI_UNAVAILABLE
     out, err = capsys.readouterr()
     assert out == "" and reason in err
 
@@ -150,7 +151,7 @@ def test_attached_files_are_copied_where_codex_may_read_them(world, fake_codex):
 
 def test_a_file_with_secrets_is_not_attached(world, fake_codex, capsys):
     """Its copy has a number in front, so the names that the sandbox denies would not catch it."""
-    assert ask("--attach", str(write(world["root"] / ".env.local", "x"))) == case.GEMINI_UNAVAILABLE
+    assert ask("--attach", str(write(world["root"] / ".env.local", "x"))) == reviewers.GEMINI_UNAVAILABLE
     assert ".env.local was not attached" in capsys.readouterr().err and not calls(fake_codex)
 
 
@@ -160,12 +161,12 @@ def test_a_link_to_a_secret_is_not_attached(world, fake_codex, capsys):
         link.symlink_to(write(world["root"] / ".env.local", "x"))
     except OSError:
         pytest.skip("links need a permission here")
-    assert ask("--attach", str(link)) == case.GEMINI_UNAVAILABLE and not calls(fake_codex)
+    assert ask("--attach", str(link)) == reviewers.GEMINI_UNAVAILABLE and not calls(fake_codex)
 
 
 def test_codex_does_not_review_codex(world, fake_codex, monkeypatch, capsys):
     monkeypatch.setenv("CODEX_THREAD_ID", "t")
-    assert ask() == case.GEMINI_UNAVAILABLE
+    assert ask() == reviewers.GEMINI_UNAVAILABLE
     assert "same model family" in capsys.readouterr().err and not calls(fake_codex)
 
 
@@ -183,7 +184,7 @@ def test_a_timeout_falls_back(world, fake_codex, monkeypatch, capsys, step):
             raise codex_review.subprocess.TimeoutExpired(args, 1)
         return real(args, **kw)
     monkeypatch.setattr(codex_review.subprocess, "run", slow)
-    assert ask() == case.GEMINI_UNAVAILABLE and "did not answer" in capsys.readouterr().err
+    assert ask() == reviewers.GEMINI_UNAVAILABLE and "did not answer" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["with space", "a & b (1)", "it's ñ", "a&b"])
@@ -215,14 +216,14 @@ def test_ask_takes_the_task_and_the_shared_folders(world, fake_codex, monkeypatc
 def test_inside_antigravity_gemini_does_not_review_gemini(world, fake_codex, monkeypatch, capsys):
     configure(world, "gemini", 'code_review = "g"\n')
     monkeypatch.setenv("CASE_HOST", "gemini")
-    assert ask(role="code_review") == case.GEMINI_UNAVAILABLE
+    assert ask(role="code_review") == reviewers.GEMINI_UNAVAILABLE
     assert "same model family" in capsys.readouterr().err
     assert ask() == 0  # Codex is another family
 
 
 def test_gemini_stays_gemini_and_other_roles_fall_back(world, fake_codex, capsys):
-    assert ask(command="gemini") == case.GEMINI_UNAVAILABLE  # the old command never spends Codex quota
-    assert ask(role="cheap") == case.GEMINI_UNAVAILABLE  # in neither table
+    assert ask(command="gemini") == reviewers.GEMINI_UNAVAILABLE  # the old command never spends Codex quota
+    assert ask(role="cheap") == reviewers.GEMINI_UNAVAILABLE  # in neither table
     assert "codex" not in capsys.readouterr().err and not calls(fake_codex)
 
 
@@ -245,7 +246,7 @@ def test_check_says_when_codex_is_missing(world, monkeypatch, capsys):
     monkeypatch.setattr(codex_review, "codex_command", lambda: None)
     case.main(["check"])
     assert "codex command was not found" in capsys.readouterr().out
-    assert ask() == case.GEMINI_UNAVAILABLE
+    assert ask() == reviewers.GEMINI_UNAVAILABLE
 
 
 def test_an_npm_install_runs_the_real_program(tmp_path, monkeypatch):

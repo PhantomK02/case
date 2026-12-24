@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import case
+import reviewers
 import gates
 import pytest
 from case_core import CaseError, find_project
@@ -146,7 +147,7 @@ def test_repo_without_commits(shop, tmp_path):
 
 
 def test_cli_and_review_brief(shop, capsys):
-    brief = case.review_context(shop["project"], "BIL-020")
+    brief = reviewers.review_context(shop["project"], "BIL-020")
     mark = brief.split("Fingerprint of the reviewed code\n\n`")[1].split("`")[0]
     args = ["seal", "--project", "billing", "--task", "BIL-020"]
     assert case.main(args) == 1
@@ -450,7 +451,7 @@ def test_attested_review_from_ask_and_gemini(shop, world, capsys, monkeypatch):
     args_seal = ["seal", "--project", "billing", "--task", "BIL-020", "--approve"]
 
     # 1. Exit 3 (unavailable) must never record a review.
-    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (case.GEMINI_UNAVAILABLE, "", "gemini: unavailable"))
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (reviewers.GEMINI_UNAVAILABLE, "", "gemini: unavailable"))
     assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 3
     assert not gates.review_path(shop["project"], "BIL-020").exists()
     assert case.main(args_seal) == 2

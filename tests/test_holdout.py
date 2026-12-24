@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import case
+import checks
 import gates
 from case_core import CaseError, find_project, validate_project_data
 from conftest import write
@@ -31,10 +32,10 @@ def hidden(shop, world):  # noqa: F811
 
 
 def test_an_agent_only_learns_pass_or_fail(hidden, monkeypatch, capfd):
-    code, text = case.verify(hidden["project"], "BIL-020")
+    code, text = checks.verify(hidden["project"], "BIL-020")
     assert code == 0 and "PASS the hidden tests of 'billing' pass" in text
     write(hidden["test"], hidden["test"].read_text().replace("== 2", "== 3"))
-    code, text = case.verify(hidden["project"], "BIL-020")
+    code, text = checks.verify(hidden["project"], "BIL-020")
     seen = text + "".join(capfd.readouterr())
     assert code == 1 and "FAIL the hidden tests of 'billing' fail" in seen
     assert not [word for word in ("SECRET", "test_secret_case", "test_limit") if word in seen]

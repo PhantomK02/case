@@ -6,8 +6,8 @@ import shutil
 
 import evals
 import gates
-from case import build_status, git_branch
 from case_core import CaseError, Project, Vault, scan
+from status import build_status, git_branch
 
 OPEN = ("in_progress", "review", "blocked", "backlog")
 CHECKED = ("in_progress", "review")  # the ones with code to look at

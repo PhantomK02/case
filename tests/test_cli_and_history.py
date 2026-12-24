@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 import case
+import checks
+import plugin_setup
 import case_core
 import evals
 import gates
@@ -50,12 +52,12 @@ def test_the_task_id_is_enough(shop, monkeypatch, capsys):
 
 def test_launchers(tmp_path):
     folder = tmp_path / "with space"
-    assert "casectl" in case.write_launchers(folder)[0]
+    assert "casectl" in plugin_setup.write_launchers(folder)[0]
     name = "casectl.cmd" if os.name == "nt" else "casectl"
     res = subprocess.run([str(folder / name), "seal", "--help"], capture_output=True, text=True)
     assert res.returncode == 0 and "SHOP-012" in res.stdout, res.stderr
     write(folder / "casectl", "#!/bin/sh\necho mine\n")
-    assert "not installed" in case.write_launchers(folder)[0] and "mine" in (folder / "casectl").read_text()
+    assert "not installed" in plugin_setup.write_launchers(folder)[0] and "mine" in (folder / "casectl").read_text()
 
 
 @pytest.mark.parametrize("command", [
@@ -301,14 +303,14 @@ def test_the_end_of_a_turn_saves_and_errors_are_seen(kept, monkeypatch):
         subprocess.run([sys.executable, str(ENGINE / "hooks" / "live_status.py")], input='{"hook_event_name": "Stop"}', text=True, env=env)
     stop()
     assert "notes/n.md" in history._git(kept["project"], "ls-files")
-    assert not any("history" in p for p in case.check(case_core.load_vaults()))
+    assert not any("history" in p for p in checks.check(case_core.load_vaults()))
     write(kept["store"] / "billing.git" / "index.lock", "")
     write(kept["billing"] / "notes" / "n.md", "y\n")
     stop()
-    assert any("history: " in p and "billing" in p for p in case.check(case_core.load_vaults()))
+    assert any("history: " in p and "billing" in p for p in checks.check(case_core.load_vaults()))
     os.utime(kept["store"] / "billing.git" / "index.lock", (1, 1))  # left by a run that was cut off long ago
     stop()
-    assert not any("history" in p for p in case.check(case_core.load_vaults()))
+    assert not any("history" in p for p in checks.check(case_core.load_vaults()))
 
 
 def test_saves_wait_for_each_other(kept):
@@ -362,7 +364,7 @@ def test_init_without_any_configuration(new_repo, answers, monkeypatch, tmp_path
     assert (repo.path, repo.base, repo.test_command) == (new_repo.resolve(), "develop", "python -m pytest -q")
     assert (project.prefix, project.git_provider, project.commit_email) == ("MWS", "github", "dev@example.com")
     assert (project.dir / ".claude" / "settings.json").exists() and not (home / ".claude.json").exists()
-    assert not [p for p in case.check(case_core.load_vaults()) if "plugin" not in p]
+    assert not [p for p in checks.check(case_core.load_vaults()) if "plugin" not in p]
 
 
 def test_init_refuses_a_repo_already_taken(shop, new_repo, answers, tmp_path):

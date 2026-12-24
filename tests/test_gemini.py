@@ -11,6 +11,8 @@ import pytest
 from conftest import ENGINE, write
 
 import case
+import reviewers
+import workspace
 from case_core import CaseError, load_gemini
 
 AGY_HOOK = ENGINE / "hooks" / "agy_guard.py"
@@ -236,25 +238,25 @@ def test_bridge_runs_read_only_in_the_project(world, fake_agy, capsys):
 def test_bridge_reports_unavailable_so_the_caller_falls_back(world, fake_agy, monkeypatch, capsys, mode):
     monkeypatch.setenv("FAKE_AGY_MODE", mode)
     code = case.main(["gemini", "--role", "code_review", "--project", "billing", "--brief", "Review BIL-001."])
-    assert code == case.GEMINI_UNAVAILABLE
+    assert code == reviewers.GEMINI_UNAVAILABLE
     assert capsys.readouterr().out == ""
 
 
 def test_bridge_refuses_a_project_without_its_agy_hook(world, fake_agy, capsys):
     """Refuter finding (Gemini, round 1): agy would run unguarded in a project not yet synced."""
     (world["billing"] / ".agents" / "hooks.json").unlink()
-    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == case.GEMINI_UNAVAILABLE
+    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == reviewers.GEMINI_UNAVAILABLE
     assert "run case.py sync" in capsys.readouterr().err
     assert not fake_agy.exists()
 
 
 def test_bridge_without_a_model_or_agy(world, monkeypatch, capsys):
-    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == case.GEMINI_UNAVAILABLE
+    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == reviewers.GEMINI_UNAVAILABLE
     assert "no model for role" in capsys.readouterr().err
     add_gemini(world)
     monkeypatch.setenv("CASE_AGY", "")
-    monkeypatch.setattr(case, "agy_command", lambda: None)
-    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == case.GEMINI_UNAVAILABLE
+    monkeypatch.setattr(reviewers, "agy_command", lambda: None)
+    assert case.main(["gemini", "--role", "refuter", "--project", "billing", "--brief", "x"]) == reviewers.GEMINI_UNAVAILABLE
     assert "agy command was not found" in capsys.readouterr().err
 
 
@@ -291,7 +293,7 @@ def test_review_context_gives_gemini_what_a_shell_would(world, monkeypatch):
     write(world["billing"] / "tasks" / "BIL-009-retries.md",
           "---\nid: BIL-009\nstatus: in_progress\nrepo: billing\nbranch: feature/retries\n---\n\n# Retries\n")
     project = case.find_project("billing")
-    context = case.review_context(project, "BIL-009")
+    context = reviewers.review_context(project, "BIL-009")
     assert "Base: `main`" in context and "retry twice" in context
     assert "-    return 1" in context and "+    return 2" in context
     assert "?? notes.txt" in context
@@ -334,9 +336,9 @@ def test_agy_real_tool_names_follow_the_guard_outside_read_only(world):
 
 def test_research_prompt_carries_its_instructions(world):
     project = case.find_project("billing")
-    research = case.gemini_prompt(project, "research", "Question: X")
+    research = reviewers.gemini_prompt(project, "research", "Question: X")
     assert "second researcher" in research and "# Second search (the other model family)" in research
-    red_team = case.gemini_prompt(project, "red_team", "Audit auth module.")
+    red_team = reviewers.gemini_prompt(project, "red_team", "Audit auth module.")
     assert "offensive security auditor" in red_team and "# red-team: offensive security audit" in red_team
     assert "may generate images" not in red_team
 
@@ -361,14 +363,14 @@ def test_bridge_rejects_a_missing_attachment(world, fake_agy, capsys):
 def test_bridge_does_not_attach_a_file_with_secrets(world, fake_agy, capsys):
     secret = write(world["root"] / ".env.local", "x")
     attach = ["gemini", "--role", "research", "--project", "billing", "--brief", "x", "--model", "gemini-4-neon-medium", "--attach"]
-    assert case.main([*attach, str(secret)]) == case.GEMINI_UNAVAILABLE
+    assert case.main([*attach, str(secret)]) == reviewers.GEMINI_UNAVAILABLE
     assert ".env.local was not attached" in capsys.readouterr().err and not fake_agy.exists()
     link = world["root"] / "note.txt"
     try:
         link.symlink_to(secret)
     except OSError:
         return  # links need a permission here
-    assert case.main([*attach, str(link)]) == case.GEMINI_UNAVAILABLE and not fake_agy.exists()
+    assert case.main([*attach, str(link)]) == reviewers.GEMINI_UNAVAILABLE and not fake_agy.exists()
 
 
 # --- phase 3: recordings and images ------------------------------------------------------------------
@@ -394,9 +396,9 @@ def test_other_read_only_roles_cannot_make_images(world):
 
 def test_role_prompt_for_images(world):
     project = case.find_project("billing", case.load_vaults())
-    research = case.gemini_prompt(project, "research", "Check X.")
+    research = reviewers.gemini_prompt(project, "research", "Check X.")
     assert "may generate images" not in research
-    image = case.gemini_prompt(project, "image", "One image.")
+    image = reviewers.gemini_prompt(project, "image", "One image.")
     assert "# Making images for a presentation (Gemini)" in image and "may generate images" in image
 
 
@@ -420,7 +422,7 @@ def test_bridge_image_without_an_image_is_unavailable(world, fake_agy, monkeypat
     monkeypatch.setenv("CASE_AGY_BRAIN", str(world["root"] / "brain"))
     code = case.main(["gemini", "--role", "image", "--project", "billing", "--model", "m",
                       "--out", "artifacts/deck", "--brief", "x"])
-    assert code == case.GEMINI_UNAVAILABLE and "no image was produced" in capsys.readouterr().err
+    assert code == reviewers.GEMINI_UNAVAILABLE and "no image was produced" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv", [
@@ -445,7 +447,7 @@ def test_other_roles_do_not_get_the_image_permission(world, fake_agy, monkeypatc
 def test_sync_writes_gemini_md_and_skills_for_antigravity(world, capsys):
     assert case.main(["sync"]) == 0
     gmd = (world["billing"] / "GEMINI.md").read_text(encoding="utf-8")
-    assert gmd.startswith(case.GEMINI_MARK)
+    assert gmd.startswith(workspace.GEMINI_MARK)
     assert f"@[CASE shared rules]({ENGINE.as_posix()}/AGENTS.md)" in gmd
     assert "## Running in Antigravity" in gmd and "`case.py ask` exits with 3" in gmd
     assert "## Project rules" in gmd and "Task prefix:" in gmd  # the same project part as CLAUDE.md

@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 
 import case
+import checks
+import reviewers
 import gates
 import pytest
 import worktrees
@@ -81,11 +83,11 @@ def test_tests_seal_and_review_look_at_the_tasks_folder(busy):
     folder = make(busy)
     write(folder / "new.py", "B = 5\n")
     project = busy["project"]
-    assert case.verify(project, "BIL-020")[0] == 0 and case.verify(project)[0] == 1
+    assert checks.verify(project, "BIL-020")[0] == 0 and checks.verify(project)[0] == 1
     start, files = gates.current_state(project, "BIL-020", gates.task_repo(project, "BIL-020")[0])
     gates.approve(project, "BIL-020", gates.fingerprint(start, files), "Reviewer (model)")
     assert gates.seal_report(project, "BIL-020")[0] == 0
-    context = case.review_context(project, "BIL-020")
+    context = reviewers.review_context(project, "BIL-020")
     assert "B = 5" in context and "mine.py" not in context
 
 

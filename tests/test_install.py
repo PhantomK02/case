@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 import case
+import plugin_setup
+import workspace
 import case_core
 from conftest import ENGINE, write
 from test_gates import git
@@ -74,21 +76,21 @@ def test_the_configuration_of_an_installed_engine_is_outside_it(tmp_path, monkey
 def test_update_brings_the_engine_forward(home, source, monkeypatch):
     case_install.install(str(source))
     engine = case_install.engine()
-    monkeypatch.setattr(case, "ENGINE", engine)
-    monkeypatch.setattr(case, "config_path", lambda: engine / "none.toml")
+    monkeypatch.setattr(plugin_setup, "ENGINE", engine)
+    monkeypatch.setattr(plugin_setup, "config_path", lambda: engine / "none.toml")
     write(source / "scripts" / "case.py", "import sys\nopen(sys.argv[0] + '.ran', 'w').write(sys.argv[1])\n")
     git(source, "commit", "-qam", "second")
-    assert case.update() == 0 and (engine / "scripts" / "case.py.ran").read_text() == "setup"
+    assert plugin_setup.update() == 0 and (engine / "scripts" / "case.py.ran").read_text() == "setup"
     git(engine, "remote", "set-url", "origin", str(source / "nowhere"))
     with pytest.raises(case.CaseError, match="not updated"):
-        case.update()
+        plugin_setup.update()
 
 
 def test_hooks_start_on_a_machine_that_only_has_python3(world, monkeypatch):
     find = shutil.which
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "python" else find(name, *a, **k))
     project = case.find_project("shop")
-    commands = [h["command"] for entries in case.settings_for(project)["hooks"].values() for e in entries for h in e["hooks"]]
+    commands = [h["command"] for entries in workspace.settings_for(project)["hooks"].values() for e in entries for h in e["hooks"]]
     assert commands and all(c.startswith('"') and os.path.isfile(c.split('"')[1]) for c in commands)
 
 
@@ -99,7 +101,7 @@ def test_a_marketplace_added_from_github_is_replaced_by_the_engine(world):
     known = {"case-local": {"source": {"source": "github", "repo": "someone/case"}}}
     write(world["home"] / ".claude" / "plugins" / "known_marketplaces.json", json.dumps(known))
     calls = []
-    case.setup(lambda args: calls.append(args) or R())
+    plugin_setup.setup(lambda args: calls.append(args) or R())
     assert [c[:3] for c in calls[:2]] == [["plugin", "marketplace", "remove"], ["plugin", "marketplace", "add"]]
 
 

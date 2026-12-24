@@ -11,6 +11,9 @@ import sys
 import time
 
 import case
+import checks
+import reviewers
+import workspace
 import gates
 import leaks
 import preflight
@@ -375,7 +378,7 @@ def test_a_missing_repo_is_said_once(shop):
     missing = ready_task(shop, repo="gone", branch="main")
     assert len(missing) == 1 and "not a git repo" in missing[0]
     with pytest.raises(case.CaseError, match="not found at"):
-        case.review_context(shop["project"], "BIL-030")
+        reviewers.review_context(shop["project"], "BIL-030")
 
 
 def test_a_big_commit_is_checked_in_time(shop):
@@ -407,7 +410,7 @@ def test_ready(shop):
 
 def test_check_compares_open_tasks_with_project_md(shop):
     def problems():
-        return [p for p in case.task_problems(find_project("billing")) if "BIL-020" in p]
+        return [p for p in checks.task_problems(find_project("billing")) if "BIL-020" in p]
     path = shop["dir"] / "tasks" / "BIL-020-retry.md"
     text = path.read_text(encoding="utf-8").replace("updated:", "created: 2026-01-01\nupdated:", 1)
     write(path, text)
@@ -420,7 +423,7 @@ def test_check_compares_open_tasks_with_project_md(shop):
     write(path, text)
     assert "not in the tasks table" in problems()[0]
     write(shop["dir"] / ".claude" / "settings.json", "{broken")
-    assert any("out of date" in p for p in case.check(case.load_vaults(), "billing"))
+    assert any("out of date" in p for p in checks.check(case.load_vaults(), "billing"))
 
 
 def test_the_reviewer_sees_new_files(shop):
@@ -428,7 +431,7 @@ def test_the_reviewer_sees_new_files(shop):
     write(repo / ".env", "TOKEN=do-not-show\n")
     (repo / "logo.png").write_bytes(b"\x89PNG\0\0")
     write(repo / "big.txt", "z" * 40_000)
-    text = case.review_context(shop["project"], "BIL-020", tests=False)
+    text = reviewers.review_context(shop["project"], "BIL-020", tests=False)
     assert "--- new.py\nB = 1" in text and "logo.png (binary, 6 bytes)" in text and "cut: 40000 bytes" in text
     assert ".env (not shown" in text and "do-not-show" not in text and "## Tests" not in text
 
@@ -519,7 +522,7 @@ def test_every_command_in_the_instructions_exists(capsys):
 
 
 def test_the_hook_blocks_when_it_breaks(world):
-    for hooks in (case.settings_for(find_project("billing"))["hooks"], case.hub_settings(case.load_vaults())["hooks"]):
+    for hooks in (workspace.settings_for(find_project("billing"))["hooks"], workspace.hub_settings(case.load_vaults())["hooks"]):
         hook = hooks["PreToolUse"][0]["hooks"][0]
         assert hook["onFailure"] == "block" and hook["timeout"] >= 15
 

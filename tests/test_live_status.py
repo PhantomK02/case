@@ -10,6 +10,9 @@ from pathlib import Path
 from conftest import ENGINE, write
 
 import case
+import checks
+import reviewers
+import workspace
 import case_core
 
 HOOK = ENGINE / "hooks" / "case_guard.py"
@@ -116,7 +119,7 @@ def test_verify_writes_and_clears_live_status(world, monkeypatch):
         f'assert d[\'active\'] is True and d[\'phase\'] == \'verify\'\\""',
     ), encoding="utf-8")
     project = case.find_project("billing")
-    code, out = case.verify(project)
+    code, out = checks.verify(project)
     assert code == 0, out
     after = json.loads((systmp / "case-live" / "billing.json").read_text(encoding="utf-8"))
     assert after["active"] is False and after["phase"] == "idle"
@@ -124,19 +127,19 @@ def test_verify_writes_and_clears_live_status(world, monkeypatch):
 
 def test_gemini_live_meta_covers_all_roles():
     for role in case_core.GEMINI_ROLES:
-        agent, phase, msg = case._gemini_live_meta(role, "SHOP-014")
+        agent, phase, msg = reviewers._gemini_live_meta(role, "SHOP-014")
         assert phase.startswith("gemini_") and msg.endswith("…")
         assert "C:" not in msg and "/" not in msg
-    assert case._gemini_live_meta("code_review", "SHOP-014") == (
+    assert reviewers._gemini_live_meta("code_review", "SHOP-014") == (
         "code-reviewer", "gemini_code_review", "Revisando SHOP-014 con Gemini…",
     )
-    assert case._gemini_live_meta("red_team", None) == (
+    assert reviewers._gemini_live_meta("red_team", None) == (
         "red-team", "gemini_red_team", "Auditando seguridad con Gemini…",
     )
 
 
 def test_the_live_hook_runs_in_the_background_and_apart_from_the_safety_hook(world):
-    hooks = case.settings_for(case.find_project("billing"))["hooks"]
+    hooks = workspace.settings_for(case.find_project("billing"))["hooks"]
     guard, live = hooks["PreToolUse"]
     assert "case_guard.py" in guard["hooks"][0]["command"] and "Skill" not in guard["matcher"]
     assert live["matcher"] == "Skill|Agent"

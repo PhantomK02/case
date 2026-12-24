@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 
 import case
+import checks
+import plugin_setup
+import workspace
 from case_core import ENGINE, PREFIX_RE, SLUG_RE, CaseError, Project, config_path, installed, is_within, load_vaults, scan
 from gates import try_git
 
@@ -141,26 +144,26 @@ def init(cwd: Path) -> int:
         config_path().write_text(f'[[vaults]]\nid = "personal"\nname = "Personal"\npath = {quoted(folder.as_posix())}\n\n'
                                  f'[hub]\npath = {quoted((folder.parent / "case-hub").as_posix())}\n', encoding="utf-8")
     vaults = load_vaults()
-    project = case.new_project(vaults, slug, vault_id, name, prefix, git_provider)
+    project = workspace.new_project(vaults, slug, vault_id, name, prefix, git_provider)
     toml = project.dir / "project.toml"
     lines = [f"name = {quoted(repo.name)}", f"path = {quoted(repo.as_posix())}", *([f"base = {quoted(base)}"] if base else []),
              *([f"test_command = {quoted(test)}"] if test else [])]
     text = toml.read_text(encoding="utf-8").replace('commit_email = ""', f"commit_email = {quoted(email)}")
     toml.write_text(re.sub(r"# \[\[repos\]\]\n(# .*\n)+", lambda _: "[[repos]]\n" + "\n".join(lines) + "\n", text), encoding="utf-8")
     project = case.find_project(slug, vaults)
-    case.sync_project(project)
-    case.sync_hub(vaults)
+    workspace.sync_project(project)
+    workspace.sync_hub(vaults)
     print(f"created {project.dir}")
 
     if test and agree("Run the tests now, to see that the command works?"):
-        print(case.verify(project)[1])
-    if case.plugin_problem() and agree("Install or update the CASE plugin in Claude Code?"):
+        print(checks.verify(project)[1])
+    if plugin_setup.plugin_problem() and agree("Install or update the CASE plugin in Claude Code?"):
         try:
-            print("\n".join(case.setup()))
+            print("\n".join(plugin_setup.setup()))
         except (CaseError, OSError, subprocess.SubprocessError) as exc:
             print(f"the plugin was not installed ({exc}). Later: casectl setup")
     if agree("Mark the project's folder as trusted in ~/.claude.json? Otherwise Claude Code asks when you open it."):
-        case.trust(project)
-    print("\n".join(case.write_launchers()))
+        plugin_setup.trust(project)
+    print("\n".join(plugin_setup.write_launchers()))
     print(f'\nNow: cd "{project.dir}", run `claude` and type /case:pm load the context')
     return 0

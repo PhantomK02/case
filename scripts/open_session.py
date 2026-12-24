@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import case
+import checks
 from case_core import CaseError, Project, Vault, find_project, is_within, scan
 from gates import find_task, try_git
 
@@ -60,7 +60,7 @@ def open_session(vaults: list[Vault], target: str | None, extra: list[str]) -> i
     command = claude_command()
     if not command:
         raise CaseError("the claude command was not found; install Claude Code")
-    if any("workspace out of date" in line for line in case.check(vaults, project.slug)):
+    if any("workspace out of date" in line for line in checks.check(vaults, project.slug)):
         # Without its hook and rules, the session would run unguarded.
         raise CaseError(f"the workspace is out of date; run casectl sync --project {project.slug}")
     env = {k: v for k, v in os.environ.items() if k not in FROM_ANOTHER_SESSION} | {"CASE_PROJECT": project.slug}

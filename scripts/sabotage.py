@@ -1,15 +1,18 @@
 """Do the tests notice a mistake? Small faults, one at a time, in the lines a task changed (mutation testing).
 
-Everything runs on a temporary copy of the repo; the user's working tree is never written. Python only for now.
+Everything runs on a temporary copy of the repo; the user's working tree is never written. Python, JavaScript
+and TypeScript.
 A fault that leaves the tests green is a line nobody checks: evidence for the reviewer, not a verdict.
 """
 
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -21,6 +24,11 @@ from gates import command_for_copy, base_commit, changed_files, git, run_quietly
 COMPARE = {ast.Lt: ("<", "<="), ast.LtE: ("<=", "<"), ast.Gt: (">", ">="), ast.GtE: (">=", ">"),
            ast.Eq: ("==", "!="), ast.NotEq: ("!=", "=="), ast.Is: ("is", "is not"), ast.In: ("in", "not in")}
 ARITHMETIC = {ast.Add: ("+", "-"), ast.Sub: ("-", "+"), ast.Mult: ("*", "+"), ast.Div: ("/", "*")}
+
+
+JS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+TYPED = {".ts", ".tsx", ".mts", ".cts"}
+JS_BREAK = b"throw new Error('case.py sabotage');\n"
 
 
 @dataclass(frozen=True)
@@ -35,6 +43,8 @@ class Fault:
 
 def is_test(path: str) -> bool:
     p = Path(path)
+    if p.suffix in JS and (re.search(r"[._-](test|spec)$|\.config$|\.d$", p.stem) or {"__tests__", "__mocks__"} & set(p.parts)):
+        return True  # tests, and files with nothing to run or that only set up the tools
     return (p.name.startswith("test_") or p.stem.endswith("_test") or p.name == "conftest.py"
             or bool({"tests", "test"} & set(p.parts[:-1])))
 
@@ -146,8 +156,124 @@ def copy_repo(root: Path, target: Path) -> None:
             shutil.copy2(source, target / name)
 
 
+def js_faults(root: Path, files: dict[str, set[int] | None], seconds: float) -> tuple[list[list[Fault]], list[str]]:
+    """The faults of each JavaScript or TypeScript file, and why some files could not be read. See sabotage_js.cjs."""
+    node = shutil.which("node")
+    if not node:
+        return [], [f"  {p}: there is no `node`" for p in files]
+    request = {"root": str(root), "files": [{"path": p, "lines": None if n is None else sorted(n)} for p, n in files.items()]}
+    try:
+        res = subprocess.run([node, "--expose-internals", "--no-warnings", str(Path(__file__).with_name("sabotage_js.cjs"))],
+                             input=json.dumps(request), capture_output=True, text=True, encoding="utf-8", timeout=seconds)
+        out = json.loads(res.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return [], [f"  {p}: it could not be read ({type(exc).__name__})" for p in files]
+    groups: dict[str, list[Fault]] = {}
+    for path, line, start, end, new, what in out["faults"]:
+        groups.setdefault(path, []).append(Fault(path, line, start, end, new.encode(), what))
+    return ([sorted(g, key=lambda f: (f.start, f.end, f.new)) for g in groups.values()],
+            [f"  {p}: {why[:200]}" for p, why in out["unread"]])
+
+
+def _link(target: Path, link: Path) -> None:
+    if os.name == "nt":  # a junction: a symbolic link needs a permission
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def link_modules(root: Path, copy: Path) -> list[Path]:
+    """Give the copy the node_modules of the repo, which git ignores. Returns the links, to undo them.
+
+    Each package is a link inside a real folder, so that the caches the tools write there (.vite, .cache) stay in the
+    copy. A package of the repo itself (a workspace) leads to the copy, where the faults are."""
+    links: list[Path] = []
+    folders = {p.parent.relative_to(copy) for p in copy.rglob("package.json")} | {Path()}
+    for rel in sorted(folders):
+        source, base = root / rel / "node_modules", root
+        if not source.is_dir() and rel == Path():  # node looks further up too: the task's own folder is inside the repo
+            source = next((p / "node_modules" for p in root.parents if (p / "node_modules").is_dir()), source)
+            base = source.parent
+        if not source.is_dir():
+            continue
+        entries = [(e, Path(e.name)) for e in source.iterdir() if not e.name.startswith((".", "@")) or e.name == ".bin"]
+        for scope in source.glob("@*"):
+            entries += [(e, Path(scope.name, e.name)) for e in scope.iterdir()] if scope.is_dir() else []
+        for entry, name in entries:
+            real = entry.resolve()
+            if not real.is_dir():
+                continue
+            if real.is_relative_to(base) and "node_modules" not in real.relative_to(base).parts:
+                real = copy / real.relative_to(base)
+                if not real.is_dir():
+                    continue
+            link = copy / rel / "node_modules" / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            _link(real, link)
+            links.append(link)
+    return links
+
+
+def clean_up(folder: Path, links: list[Path]) -> None:
+    """Delete the copy. The links go first: nothing may follow them into the repo's own node_modules."""
+    for link in links:
+        try:
+            os.rmdir(link) if os.name == "nt" else link.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if os.path.lexists(link):
+                return  # better a leftover in the temporary folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+class Types:
+    """Does the project's own compiler accept a TypeScript file? One that it rejects is a fault nobody needs a test for."""
+
+    def __init__(self, copy: Path, node: str, seconds: float) -> None:
+        self.copy, self.node, self.seconds, self.configs = copy, node, seconds, {}
+
+    def _tsc(self, near: Path) -> Path | None:
+        return next((t for p in [near, *near.parents] if p.is_relative_to(self.copy)
+                     and (t := p / "node_modules" / "typescript" / "lib" / "tsc.js").is_file()), None)
+
+    def _run(self, tsc: Path, config: Path, seconds: float) -> int | None:
+        return run_quietly(f'"{self.node}" "{tsc}" --noEmit -p "{config}"', config.parent, seconds)
+
+    def _config(self, path: str) -> tuple[Path, Path] | None:
+        """The compiler and the tsconfig that includes this file, if the project has no type error to begin with."""
+        file = self.copy / path
+        tsc = self._tsc(file.parent)
+        for folder in file.parents if tsc else []:
+            if not folder.is_relative_to(self.copy):
+                break
+            for config in sorted(folder.glob("tsconfig*.json"), key=lambda c: (len(c.name), c.name)):
+                try:
+                    res = subprocess.run([self.node, str(tsc), "--listFilesOnly", "-p", str(config)], cwd=folder,
+                                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.seconds)
+                except (OSError, subprocess.TimeoutExpired):
+                    return None
+                listed = {os.path.normcase(os.path.realpath(folder / line.strip())) for line in res.stdout.splitlines() if line.strip()}
+                if os.path.normcase(os.path.realpath(file)) in listed:
+                    return (tsc, config) if self._run(tsc, config, self.seconds) == 0 else None
+        return None
+
+    def knows(self, path: str) -> bool:
+        if path not in self.configs:
+            self.configs[path] = self._config(path)
+        return self.configs[path] is not None
+
+    def rejects(self, path: str, seconds: float) -> bool:
+        """With the fault already in the copy."""
+        code = self._run(*self.configs[path], seconds)
+        return code is not None and code != 0
+
+
 def stop_at_first(command: str) -> str:
-    """pytest with -x: one failing test is enough to know that a fault was noticed."""
+    """pytest with -x, jest and vitest with --bail: one failing test is enough to know that a fault was noticed."""
+    if re.match(r"\s*(npx\s+|pnpm\s+(exec\s+)?|yarn\s+)?(jest|vitest)(\s|$)", command) and not re.search(r"[|&;<>]|\s--bail\b", command):
+        return f"{command.rstrip()} --bail=1"
     m = re.match(r"\s*(?:\"[^\"]+\"|\S+)(?:\s+-m\s+pytest)?(?=\s|$)", command)
     first = m.group().strip() if m else ""
     is_pytest = bool(re.search(r"(^|[/\\\"])(pytest|py\.test)(\.exe)?\"?$|\s-m\s+pytest$", first))
@@ -167,19 +293,30 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
     root = top_folder(repo.path)
     start = base_commit(repo.path, base or repo.base)
     paths = [p for p, content in sorted(changed_files(repo.path, start).items())
-             if p.endswith(".py") and content != "deleted" and not is_test(p)]
-    groups = {p: faults((root / p).read_bytes(), p, changed_lines(root, start, p)) for p in paths}
+             if (p.endswith(".py") or Path(p).suffix in JS) and content != "deleted" and not is_test(p)]
+    groups = {p: faults((root / p).read_bytes(), p, changed_lines(root, start, p)) for p in paths if p.endswith(".py")}
     groups = {p: g for p, g in groups.items() if g}
-    if not groups:
-        return 2, "nothing to sabotage: no changed Python code outside the tests has a line that can be altered"
-    folder = tempfile.mkdtemp(prefix="case-sabotage-")
+    js = {p: changed_lines(root, start, p) for p in paths if not p.endswith(".py")}
+    nothing = "nothing to sabotage: no changed Python, JavaScript or TypeScript code outside the tests has a line that can be altered"
+    if not groups and not js:
+        return 2, nothing
+    folder, links = tempfile.mkdtemp(prefix="case-sabotage-"), []
     try:
-        copy = Path(folder) / root.name
+        copy = Path(folder).resolve() / root.name
         copy.mkdir()
         copy_repo(root, copy)
+        unread: list[str] = []
+        if js:
+            links = link_modules(root, copy)
+            found, unread = js_faults(copy, js, seconds)
+            groups |= {g[0].path: g for g in found}
+        if not groups:
+            return 2, "\n".join([nothing, *(["These files could not be read:", *unread] if unread else [])])
         where = copy / repo.path.resolve().relative_to(root)
         # Without .pyc files Python cannot reuse the previous version of a file altered within the same second.
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        if js:
+            env.setdefault("CI", "1")  # vitest and others would stay waiting for changes
         command = stop_at_first(command_for_copy(tests or repo.test_command, repo.path))
         t0 = time.monotonic()
         code = run_quietly(command, where, seconds, env)
@@ -189,11 +326,16 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
                        "files that git ignores, or be failing already: run case.py verify")
         each = max(10.0, (time.monotonic() - t0) * 3 + 5)
 
-        def green(path: str, content: bytes) -> bool:
+        types = Types(copy, shutil.which("node") or "node", max(1.0, seconds / 2))
+
+        def green(path: str, content: bytes, check_types: bool = False) -> bool | None:
+            """Whether the tests pass with this content; None if the compiler already rejects it."""
             original = (copy / path).read_bytes()
             (copy / path).write_bytes(content)
             try:
                 left = seconds - (time.monotonic() - began)
+                if check_types and types.knows(path) and types.rejects(path, max(1.0, left)):
+                    return None
                 return run_quietly(command, where, max(1.0, min(each, left)), env) == 0
             finally:
                 (copy / path).write_bytes(original)
@@ -207,24 +349,34 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
         for p, group in groups.items():
             if not in_time():
                 break
-            if green(p, b"raise RuntimeError('case.py sabotage')\n"):
+            if green(p, b"raise RuntimeError('case.py sabotage')\n" if p.endswith(".py") else JS_BREAK):
                 unused.append(p)
             else:
                 usable.append(group)
-        chosen, survived, tried = pick(usable, limit), [], 0
-        for f in chosen:
+        chosen, survived, tried, rejected = pick(usable, limit), [], 0, 0
+        spare = pick([[f for f in g if f not in chosen] for g in usable], 2 * limit) if js else []  # for the rejected ones
+        cut = False
+        for f in [*chosen, *spare]:
+            if tried >= limit:
+                break
             if not in_time():
+                cut = True
                 break
             source = (copy / f.path).read_bytes()
-            passed = green(f.path, source[:f.start] + f.new + source[f.end:])
+            passed = green(f.path, source[:f.start] + f.new + source[f.end:], Path(f.path).suffix in TYPED)
             if not passed and not in_time():
+                cut = True
                 break  # it may have been cut short by the total time: it proves nothing
+            if passed is None:
+                rejected += 1
+                continue
             tried += 1
             if passed:
                 text = source.splitlines()[f.line - 1].decode("utf-8", "replace").strip()
                 survived.append(f"  {f.path}:{f.line}: {f.what}, in: {text[:100]}")
+        untyped = [p for p, config in types.configs.items() if config is None]
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        clean_up(Path(folder), links)
     total = sum(len(g) for g in groups.values())
     lines = [f"{tried} fault(s) tried of {total} possible in '{repo.name}': {tried - len(survived)} noticed by the "
              f"tests, {len(survived)} not"]
@@ -235,6 +387,13 @@ def sabotage(repo: Repo, base: str | None = None, limit: int = 12, seconds: floa
     if unused:
         lines += ["The tests never load these files from the copy (no test uses them, or they are imported from an "
                   "installed package):", *(f"  {p}" for p in unused)]
-    if tried < len(chosen) or len(usable) + len(unused) < len(groups):
+    if unread:
+        lines += ["These files could not be read, so nobody has checked them:", *unread]
+    if rejected:
+        lines.append(f"{rejected} more left out: the TypeScript compiler already rejects them")
+    if untyped and tried:
+        lines += ["The types of these files could not be checked (no tsconfig includes them, or it has errors), so the compiler "
+                  "may notice some of these faults:", *(f"  {p}" for p in untyped)]
+    if cut or len(usable) + len(unused) < len(groups):
         lines.append(f"Stopped at {seconds:g} s; give more time with --seconds")
-    return (1 if survived or unused else 0 if tried else 2), "\n".join(lines)
+    return (1 if survived or unused or (unread and tried) else 0 if tried else 2), "\n".join(lines)

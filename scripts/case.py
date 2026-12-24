@@ -1242,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
     se.add_argument("--approve", action="store_true", help="seal the reviewed code; runs the tests first")
     se.add_argument("--reviewed", metavar="FINGERPRINT", help="with --approve: what the reviewer saw")
     se.add_argument("--reviewer", help="with --approve: who reviewed it, with the model")
-    sb = sub.add_parser("sabotage", help="do the tests notice small faults in the task's changed lines? (Python)")
+    sb = sub.add_parser("sabotage", help="do the tests notice small faults in the task's changed lines? (Python, JavaScript, TypeScript)")
     sb.add_argument("--max", type=int, default=12, help="faults to try (default 12)")
     sb.add_argument("--seconds", type=int, default=90, help="total time (default 90)")
     for command in (se, sb):

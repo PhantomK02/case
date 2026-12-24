@@ -60,8 +60,16 @@ The tests still pass with these faults:
   normally do outside the repo.
 - When the command is `pytest`, it stops at the first failing test. If the suite is still too slow, `--tests "pytest
   tests/test_fees.py"` runs only a part; the report says so.
-- Python only. It changes comparisons, conditions, `not`, `and`/`or`, arithmetic, numbers, `True`/`False`, returned values and
-  calls. Test files are not altered.
+- Python, JavaScript and TypeScript (`.jsx` and `.tsx` too, not `.vue` or `.svelte`). It changes comparisons, conditions, `not`,
+  `and`/`or`, arithmetic, numbers, `True`/`False`, returned values and calls. Test files are not altered.
+- When the command is `jest` or `vitest`, it also stops at the first failing test. For `npm test` it does not know: give
+  `--tests "npx vitest run"`.
+- **JavaScript and TypeScript** need `node`. It installs nothing: it reads the code with a parser the repo already has (Babel,
+  typescript-eslint, or the one in recent versions of Vite) or with the one inside Node, which does not read JSX.
+  Files it cannot read are listed as not checked. The copy uses your `node_modules` through links, and what tools write
+  in it, such as `.vite`, stays in the copy.
+- A fault that the project's TypeScript compiler rejects is left out: nobody needs a test for it. If no
+  `tsconfig` includes the file, or the project already has type errors, the report says that it could not check it.
 - At most 12 faults and 90 seconds: `--max` and `--seconds` change it. The same code gives the same faults.
 - Exit 0: every fault was noticed. Exit 1: some were not, or the tests never load a changed file. Exit 2: nothing
   could be proved, for example because the tests do not pass in a clean copy.

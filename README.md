@@ -100,7 +100,7 @@ The tests still pass with these faults:
 ```
 
 - **`seal`** says whether the code is still the one that was reviewed.
-- **`sabotage`** says whether the tests notice small faults in the changed lines (Python, on a temporary copy).
+- **`sabotage`** says whether the tests notice small faults in the changed lines (Python, JavaScript and TypeScript, on a temporary copy).
 - **`accept`** is your command to move a task to `done`; the hook does not let an agent run it.
 
 Two lines in a project's `project.toml` make the hook enforce them: no commit without a valid seal, and no agent that
@@ -236,7 +236,7 @@ case.py ready --task T                is the task complete enough to implement i
 case.py preflight --task T            before a commit: identity, branch, secrets and seal
 case.py secrets [--repo R] [--commits N]  look for secrets in past commits (never prints them)
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
-case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
+case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python, JS, TS)
 case.py worktree T [--branch B]       a folder of its own for the task's branch, to work on two tasks at once
 case.py worktree T --remove           remove it, unless something would be lost (`accept` does the same); no T: list them
 case.py accept --task T               for you: move a task from review to done

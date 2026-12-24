@@ -103,7 +103,7 @@ The tests still pass with these faults:
 ```
 
 - **`seal`** dice si el código sigue siendo el que se revisó.
-- **`sabotage`** dice si los tests detectan fallos pequeños en las líneas cambiadas (Python, en una copia temporal).
+- **`sabotage`** dice si los tests detectan fallos pequeños en las líneas cambiadas (Python, JavaScript y TypeScript, en una copia temporal).
 - **`accept`** es tu orden para pasar una tarea a `done`; el hook no deja que la ejecute un agente.
 
 Con dos líneas en el `project.toml` de un proyecto, el hook lo impone: no hay commit sin sello válido y ningún agente

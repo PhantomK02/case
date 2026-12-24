@@ -56,7 +56,8 @@ class Demo:
         (folder / "config.toml").write_text(
             '[[vaults]]\nid = "demo"\nname = "Demo"\npath = "vault"\n\n[hub]\npath = "hub"\n', encoding="utf-8")
         tmp = str(folder / "tmp")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CASE_", "GIT_"))}
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith(("CASE_", "GIT_")) and k not in ("CLAUDECODE", "CODEX_THREAD_ID")}
         self.env |= {"CASE_CONFIG": str(folder / "config.toml"), "TEMP": tmp, "TMP": tmp, "TMPDIR": tmp,
                      "PATH": str(python.parent) + os.pathsep + os.environ.get("PATH", ""),
                      "PYTHONIOENCODING": "utf-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
@@ -157,8 +158,8 @@ class Demo:
         command = ["seal", "--project", "shop", "--task", "SHOP-001"]
         mark = re.search(r"fingerprint: (\w+)", self.case(1, *command, text="seal: none")).group(1)
         self.say("The demo plays the reviewer and approves the change (no model has read it).")
-        answer = self.case(0, *command, "--approve", "--reviewed", mark, "--reviewer", "demo", text="seal: valid")
-        self.show(f"case.py seal --task SHOP-001 --approve --reviewed {mark} --reviewer demo", answer, good=True)
+        answer = self.case(0, *command, "--approve", "--manual", "--reviewed", mark, "--reviewer", "demo", text="seal: valid")
+        self.show(f"case.py seal --task SHOP-001 --approve --manual --reviewed {mark} --reviewer demo", answer, good=True)
         self.say("Afterwards, someone changes one line: the limit goes from 100 to 10.")
         self.write("fees.py", AFTER.replace("100", "10"))
         self.show("case.py seal --task SHOP-001", self.case(1, *command, text="EXPIRED"), good=False)

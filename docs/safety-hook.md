@@ -39,13 +39,14 @@ session ends up anywhere else, the only command allowed is the `cd` back that th
 
 | What | Blocked | Not blocked |
 |---|---|---|
-| Force push | `git push --force`, `-f`, `--force-with-lease`, `git push origin +main` | `git commit -m "explain git push --force"` |
-| Deleting a drive or the home folder | `rm -rf /`, `rm -rf ~`, `rm -rf C:/` | `rm -rf build` |
+| Force push and remote delete | `git push --force`, `-f`, `--force-with-lease`, `+main`, `--mirror`, `--delete`, `-d`, `origin :main` | `git commit -m "explain git push --force"`, `git push https://github.com/a/b.git main` |
+| Deleting a drive, home or system folder | `rm -rf /`, `rm -rf ~`, `rm -rf C:/`, `rm -rf /etc`, `rm -rf /usr` | `rm -rf build` |
 | Deleting the project, its `project.md`, `tasks/`, `research/`, `journal/` or `notes/`, or a repo | `rm -rf .`, `rm tasks/*`, `find . -name '*.md' -delete`, `Remove-Item (Get-Location) -Recurse` | `rm -rf build`, `rm tasks/SHOP-012-x.md`, `find . -name '*.pyc' -delete` |
 | Running a download | `curl … \| bash`, `curl … \| python`, `bash <(curl …)`, `iwr … \| iex` | `curl … \| python -m json.tool`, `curl … \| python parse.py` |
 | Deleting what git ignores (`.env`, a local database) | `git clean -fdx`, `git clean -fdX` | `git clean -fd`, `git clean -ndx` |
 | Printing secrets | `cat .env`, `cat ~/.ssh/id_rsa` | `cat .env.example` |
-| System commands | `shutdown`, `reboot`, `mkfs`, `diskpart` | `grep shutdown src` |
+| System commands and raw devices | `shutdown`, `reboot`, `mkfs`, `diskpart`, `dd if=/dev/zero of=/dev/sda` | `grep shutdown src`, `dd if=a of=/dev/null` |
+| Destructive cloud or IaC commands | `terraform destroy`, `tofu destroy`, `kubectl delete ns prod`, `kubectl delete all`, `aws s3 rm s3://b --recursive`, `aws s3 rb s3://b --force` | `terraform plan -destroy`, `kubectl get ns`, `aws s3 rm s3://b/x --recursive --dryrun` |
 | Reaching another project | `cat ../billing/project.md`, `ls ..` from the project folder | `cd tasks && ls ..` |
 
 Example messages:
@@ -69,11 +70,26 @@ deny = ['\bgit\b[^|;&]*\bpush\b']
 
 The rule does not see text that the command only carries, such as a commit message or a search pattern.
 
+For projects with cloud or database access, you can copy stricter rules into `project.toml`:
+
+```toml
+[[rules]]
+text = "Never run destructive cloud or database commands from an agent session"
+level = "block"
+hint = "Print the exact command and ask the user to run it"
+deny = [
+  '\b(aws|gcloud|az)\b[^|;&]*\b(delete|destroy|terminate|purge|drop|remove-)\S*',
+  '\b(terraform|tofu)\b[^|;&]*\bapply\b',
+  '\b(psql|mysql|mongosh|redis-cli)\b[^|;&]*\b(drop\s+(database|table|schema)|truncate\s+table|flushall|flushdb)\b',
+  '\b(helm|kubectl)\b[^|;&]*\b(uninstall|delete|drain)\b',
+]
+```
+
 ### Gates
 
 Three optional checks, off by default: `git commit` only with a valid review seal, `done` only by you, and no secrets
 opened or committed. Regardless of them, an agent cannot run `case.py accept`,
-`init`, `trust`, `evaluate`, `history --on` or `history --restore`, nor the evaluation command of a repo. See
+`init`, `trust`, `evaluate`, `history --on`, `history --restore` or `seal --manual`, nor the evaluation command of a repo. See
 [verification.md](verification.md#the-gates).
 
 ### Agents that only report
@@ -110,9 +126,15 @@ isolation use a container, a virtual machine or a separate user account.
   tools do block it.
 - **Without the `secrets` gate, secrets are only protected from being printed** with `cat`, `type` or `Get-Content`. The
   `Read` tool and `grep` can still open an `.env` of the project, and programs can in any case.
-- **With the `secrets` gate, other ways to a secret remain:** inline code (`open('.env')`, `[IO.File]::ReadAllText`),
-  programs it does not know as readers (`certutil`, `dd`, `curl -K`), a link or a second name for the file (`ln -s`),
-  `git add -f .env`, and a loaded variable used in another command (`source .env && curl -H "x: $KEY"`).
+- **With the `secrets` gate, every shell command that passes a secret file as an argument is blocked**, except a small
+  allowlist of metadata and env-loader uses: `ls`, `stat`, `test`, `find . -name .env` (without `-exec`, or giving
+  what it finds to another command), `git check-ignore`, `git status`, `git ls-files`, `git log -- .env` (only with options that show no content),
+  `git add`, `git rm`, `git commit`, `source .env` (without printing variables), `cp .env.example .env` (when `.env`
+  does not exist), and loading `.env` into a process via `--env-file` (`docker compose`, `docker run`, `node`, `uv run`)
+  or `npx dotenv -e .env --` (without dumping the environment). Note that the launched program can still read and print
+  the secret, just like with `source .env`. Other ways to a secret still remain: inline code (`open('.env')`,
+  `[IO.File]::ReadAllText`), a link or a second name for the file (`ln -s`), `git add -f .env` (caught at commit time),
+  and a loaded variable used in another command (`source .env && curl -H "x: $KEY"`).
 - **A folder deleted in parts,** moved away, emptied by another program (`rsync --delete`, a script), or whose name comes
   from another command. The hook is not a
   backup: keep a copy of your vaults.

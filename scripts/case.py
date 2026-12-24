@@ -933,29 +933,30 @@ def new_files(repo: Path) -> str:
     return "\n".join(parts)
 
 
+_LAST_REVIEW_META: tuple[str, str, str, str] | None = None
+
+
 def review_context(project: Project, task_id: str, base: str | None = None, tests: bool = True) -> str:
     """What a reviewer without a shell needs about a task's change: diff, commits, uncommitted work and tests."""
+    global _LAST_REVIEW_META
     import gates
     files = sorted((project.dir / "tasks").glob(f"{task_id}-*.md")) + sorted((project.dir / "tasks").glob(f"{task_id}.md"))
     if not files:
         raise CaseError(f"unknown task {task_id} in project '{project.slug}'")
     fm = parse_frontmatter(read_text(files[0])) or {}
-    repo_name = str(fm.get("repo") or "")
-    repos = [r for r in project.repos if r.name == repo_name] or (project.repos if len(project.repos) == 1 else [])
-    if not repos:
-        raise CaseError(f"task {task_id} names no repo of project '{project.slug}' (field repo)")
-    repo = gates.checkout(repos[0], task_id)
+    repo = gates.checkout(gates.repo_of(project, task_id, fm), task_id)
     if not repo.path.is_dir():
         raise CaseError(f"repo '{repo.name}' not found at {repo.path}")
     head = str(fm.get("branch") or "") or git_branch(repo.path) or "HEAD"
     base = gates.base_name(repo.path, base or repo.base)
-    seal_note = []
+    seal_note, mark = [], None
     try:  # taken before the tests run, so that the seal can only cover what is shown here
         start, changed = gates.current_state(project, task_id, repo, base)
         mark = gates.fingerprint(start, changed)
         seal_note = [f"## Fingerprint of the reviewed code\n\n`{mark}`: copy it in your answer, next to the verdict."]
     except CaseError:
         pass
+    _LAST_REVIEW_META = (project.slug, task_id, repo.name, mark) if mark else None
     lines = [f"## Task\n\nRead `tasks/{files[0].name}` in the project folder.",
              f"## Repo\n\n`{repo.name}` at `{repo.path}`. Head: `{head}`. Base: `{base or 'unknown'}`."]
     if base:
@@ -1241,10 +1242,12 @@ def main(argv: list[str] | None = None) -> int:
     vf = sub.add_parser("verify", help="run the tests of the project's repos (no model)")
     vf.add_argument("--project", help="default: the task's, CASE_PROJECT or the project folder you are in")
     task_argument(vf, "only the repo of this task")
-    se = sub.add_parser("seal", help="is the task's code still the one that was reviewed? (exit 0: yes)")
-    se.add_argument("--approve", action="store_true", help="seal the reviewed code; runs the tests first")
-    se.add_argument("--reviewed", metavar="FINGERPRINT", help="with --approve: what the reviewer saw")
-    se.add_argument("--reviewer", help="with --approve: who reviewed it, with the model")
+    se = sub.add_parser("seal", allow_abbrev=False,
+                        help="is the task's code still the one that was reviewed? (exit 0: yes)")
+    se.add_argument("--approve", action="store_true", help="seal the reviewed code; needs a recorded review unless --manual")
+    se.add_argument("--reviewed", metavar="FINGERPRINT", help="with --approve: what the reviewer saw (optional if recorded)")
+    se.add_argument("--reviewer", help="with --approve --manual: who reviewed it, with the model")
+    se.add_argument("--manual", action="store_true", help="with --approve (user only): seal without a recorded review from `case.py ask`")
     sb = sub.add_parser("sabotage", help="do the tests notice small faults in the task's changed lines? (Python, JavaScript, TypeScript)")
     sb.add_argument("--max", type=int, default=12, help="faults to try (default 12)")
     sb.add_argument("--seconds", type=int, default=90, help="total time (default 90)")
@@ -1390,8 +1393,14 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd in ("ask", "gemini"):
             project = pick_project(vaults, a.project)
             brief = Path(a.brief_file).read_text(encoding="utf-8") if a.brief_file else (a.brief or "")
+            global _LAST_REVIEW_META
+            review_meta = None
             if a.task:
-                brief = (brief or f"Review task {a.task}.") + "\n\n" + review_context(project, a.task, a.base, tests=a.role != "red_team")
+                _LAST_REVIEW_META = None
+                ctx = review_context(project, a.task, a.base, tests=a.role != "red_team")
+                review_meta = (_LAST_REVIEW_META if _LAST_REVIEW_META
+                               and _LAST_REVIEW_META[:2] == (project.slug, a.task) else None)
+                brief = (brief or f"Review task {a.task}.") + "\n\n" + ctx
             if not brief.strip():
                 raise CaseError("give --brief, --brief-file or --task")
             attach = [Path(f) for f in a.attach]
@@ -1401,12 +1410,20 @@ def main(argv: list[str] | None = None) -> int:
             if (a.role == "image") != bool(a.out):
                 raise CaseError("--out is required with --role image, and only valid with it")
             out_dir = image_out_dir(project, a.out) if a.out else None
-            if a.cmd == "ask" and a.role in load_codex():
+            use_codex = a.cmd == "ask" and a.role in load_codex()
+            if use_codex:
                 code, text, report = codex(project, a.role, brief, a.model, a.timeout, attach, task_id=a.task)
             else:
                 code, text, report = gemini(project, a.role, brief, a.model, a.timeout, attach, out_dir, task_id=a.task)
             if text:
                 print(text)
+            if code == 0 and a.role == "code_review" and a.task and review_meta:
+                import gates
+                verdict = gates.parse_verdict(text)
+                m = re.search(r"\bmodel=(\S+)", report)
+                who = f"{'Codex' if use_codex else 'Gemini'} ({m.group(1) if m else 'unknown'})"
+                gates.record_review(project, a.task, review_meta[2], review_meta[3], who, verdict or "unparsed")
+                report += f" review={verdict or 'unparsed'}"
             print(report, file=sys.stderr)
             return code
         if a.cmd == "workspace":
@@ -1523,9 +1540,13 @@ def main(argv: list[str] | None = None) -> int:
             import gates
             project = project_of(vaults, a.project, a.task)
             if a.approve:
-                if not a.reviewed or not (a.reviewer or "").strip():
-                    raise CaseError("--approve needs --reviewed <fingerprint> and --reviewer <who>")
-                gates.approve(project, a.task, a.reviewed, a.reviewer.strip(), a.repo, a.base)
+                if a.manual:
+                    if os.environ.get("CLAUDECODE") or os.environ.get("CODEX_THREAD_ID"):
+                        raise CaseError("--manual is only for the user's own terminal, not an agent session")
+                    if not a.reviewed or not (a.reviewer or "").strip():
+                        raise CaseError("--approve --manual needs --reviewed <fingerprint> and --reviewer <who>")
+                gates.approve(project, a.task, a.reviewed, (a.reviewer or "").strip(), a.repo, a.base,
+                              require_review=not a.manual)
             code, text = gates.seal_report(project, a.task, a.repo, a.base)
             print(text)
             return code

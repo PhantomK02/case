@@ -24,11 +24,17 @@ fingerprint: 4f1c0a9be27d6358
 seal: none
 ```
 
-The reviewer notes the fingerprint before reading. When the verdict is `approve`, `pm` seals that fingerprint:
+When `case.py ask --role code_review --task SHOP-012` gets a clear `Verdict: approve` from the external reviewer
+(Gemini or Codex), CASE itself records the verdict and the pre-review fingerprint in `.case/reviews/SHOP-012.json`.
+`pm` then seals that attested approval:
 
 ```text
-python scripts/case.py seal --project shop --task SHOP-012 --approve --reviewed 4f1c0a9be27d6358 --reviewer "Gemini (<model>)"
+python scripts/case.py seal --project shop --task SHOP-012 --approve
 ```
+
+Without a recorded external review, `seal --approve` refuses unless `--manual` is given, and the safety hook blocks
+`--manual` for every agent: only you can run `casectl seal SHOP-012 --approve --manual --reviewed <fp> --reviewer "<who>"`
+in your own terminal.
 
 CASE refuses if the code is no longer the one reviewed, if the repo's `test_command` fails, or if running the tests
 changes the repo. Otherwise it writes `.case/seals/SHOP-012.json` in the project folder. From then on
@@ -39,9 +45,10 @@ ignores do not count. Git's own rules for line endings apply, so CRLF on disk an
 Committing the sealed code does not expire the seal. The repo has to be on the task's branch. For a task with changes
 in several repos, seal each one with `--repo`.
 
-**What it does not prove.** That the review was good, or that the reviewer read everything. `--reviewer` is what the
-caller says. The hook stops agents from editing `.case/`, but a program they run could still write a false record. It
-is a control against mistakes, not against an attacker.
+**What it does not prove.** That the review was good, or that the reviewer read everything. Recording the verdict from
+`case.py ask` stops an agent from self-sealing by mistake, and the hook stops agents from editing `.case/` or passing
+`--manual`, but a program run by an agent could still write a false record. It is a control against mistakes, not
+against an attacker.
 
 ## Sabotage: do the tests notice?
 

@@ -210,7 +210,7 @@ enseña lo que va a crear antes de escribir nada. Pregunta aparte antes de insta
 proyecto como de confianza. También instala `casectl`, la forma corta de `python …/scripts/case.py`, en `~/.local/bin`.
 Los pasos sueltos están en el [README en inglés](README.md#install).
 
-Después abre Claude Code en la carpeta del proyecto, que imprime `casectl workspace --project shop`, y empieza con:
+Después ejecuta `casectl open` en tu repo: abre Claude Code en la carpeta del proyecto, con sus reglas y su hook. Empieza con:
 
 ```text
 /case:pm carga el contexto

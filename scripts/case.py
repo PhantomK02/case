@@ -1314,12 +1314,20 @@ def main(argv: list[str] | None = None) -> int:
     gm.add_argument("--out", help="image: folder inside the project's artifacts/ where the images are saved")
     gm.add_argument("--model", help="override the model from config.toml")
     gm.add_argument("--timeout", type=int, default=900, help="seconds (default 900)")
+    op = sub.add_parser("open", help="for you: open Claude Code in the project's folder, from its repo or from anywhere; after "
+                                     "--, arguments for claude (casectl open -- --continue)")
+    op.add_argument("target", nargs="?", help="a project or a task (default: the project of the folder you are in)")
     ag = sub.add_parser("agy", help="open a project in Antigravity (agy), the fallback host when Claude Code is not available")
     ag.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
     ag.add_argument("agy_args", nargs=argparse.REMAINDER, help="after --: arguments for agy (for example --model)")
     tr = sub.add_parser("trust", help="mark a project folder as trusted in ~/.claude.json")
     tr.add_argument("--project", required=True)
     tr.add_argument("--yes", action="store_true", help="confirm the change to ~/.claude.json")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for_claude: list[str] = []
+    if argv[:1] == ["open"] and "--" in argv:  # argparse would take the first one as the project
+        cut = argv.index("--")
+        argv, for_claude = argv[:cut], argv[cut + 1:]
     a = ap.parse_args(argv)
     if hasattr(a, "id_given"):
         if a.id_given and a.task and a.id_given.upper() != a.task.upper():
@@ -1415,6 +1423,9 @@ def main(argv: list[str] | None = None) -> int:
                 for s in folders:
                     print(f"{s.id}\t{s.access}\t{s.path}")
             return 0
+        if a.cmd == "open":
+            import open_session
+            return open_session.open_session(vaults, a.target, for_claude)
         if a.cmd == "agy":
             extra = a.agy_args[1:] if a.agy_args[:1] == ["--"] else a.agy_args
             return open_in_agy(pick_project(vaults, a.project), extra)

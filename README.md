@@ -211,7 +211,7 @@ Add the project's repos to its `project.toml` and run `case.py sync` again.
 
 </details>
 
-Then open Claude Code in the project's folder, which `casectl workspace --project shop` prints, and start with:
+Then run `casectl open` in your repo: it opens Claude Code in the project's folder, with its rules and its hook. Start with:
 
 ```text
 /case:pm load the context
@@ -226,6 +226,7 @@ requests read `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN` (Cloud) or `BITBUCKET_
 case.py init                          set up CASE for the repo you are in, asking first
 case.py status --json [--project P]   read-only state for dashboards (schema in schemas/status.schema.json)
 case.py board [--project P]           open tasks and what has been checked of each one, in the terminal
+case.py open [P | TASK] [-- ARGS]     for you: open Claude Code in the project's folder (default: that of the repo you are in)
 case.py workspace --project P         the project's folder
 case.py sync [--project P]            regenerate workspace files and the hub
 case.py project new <slug> ...        create a project from the template

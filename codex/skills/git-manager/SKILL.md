@@ -46,6 +46,8 @@ quoted to the user before acting.
    client data. If anything shows up, stop and warn. A secret already committed has to be revoked, not only deleted.
 4. **Branch.** The task's `branch`. If it does not exist, create it from the base branch the task or the repo
    names, following the repo's naming style (see `git branch -a`). **No task IDs in branch names.**
+   Two tasks at once in the same repo: `case.py worktree <ID>` gives the task its own folder and branch. Work and
+   commit there; the tests, the seal and the review of the task look there too.
 5. **Review seal.** If the preflight says it is `EXPIRED` or `none`, say so before committing. With the `seal` gate it
    is a `STOP`: the change needs a review.
 

@@ -36,7 +36,8 @@ The session works on one project: the current folder.
 1. Read the inputs above, nothing more.
 2. Check that the task is **Ready**: `python "$CASE_HOME/scripts/case.py" ready --task <ID>` looks at its fields,
    branch and open questions; you judge whether the spec is clear. If not, **stop** and say what is missing in one
-   block. Do not fill gaps with guesses. Creating or switching the branch is `git-manager`'s job.
+   block. Do not fill gaps with guesses. Creating or switching the branch is `git-manager`'s job. If the repo has
+   `.claude/worktrees/<ID>/`, that is the task's folder: edit and test there.
 3. In the repo, check `git status`: changes that are not from this task belong to someone else.
 
 ### While implementing

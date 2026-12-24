@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -149,20 +150,56 @@ def find_task(project: Project, task_id: str) -> tuple[Path, dict]:
     return files[0], parse_frontmatter(read_text(files[0])) or {}
 
 
-def task_repo(project: Project, task_id: str, name: str | None = None) -> tuple[Repo, dict]:
-    """The repo to look at, checked out on the task's branch."""
-    _, fm = find_task(project, task_id)
+def command_for_copy(command: str, repo: Path) -> str:
+    """A test command that starts with a program inside the repo (.venv/…) has to find it from the copy."""
+    m = re.match(r"\s*(\"[^\"]+\"|\S+)", command)
+    program = m.group(1).strip('"') if m else ""
+    if re.search(r"[/\\]", program) and not Path(program).is_absolute():
+        for suffix in ("", ".exe", ".cmd", ".bat"):
+            if (repo / (program + suffix)).is_file():
+                return f'"{repo / (program + suffix)}"' + command[m.end():]
+    return command
+
+
+WORKTREES = ".claude/worktrees"  # where Claude Code keeps its own
+
+
+def worktree_folder(repo: Repo, task_id: str) -> Path:
+    return repo.path / WORKTREES / task_id
+
+
+def checkout(repo: Repo, task_id: str | None) -> Repo:
+    """The repo in the task's own folder (case.py worktree), if it has one."""
+    folder = worktree_folder(repo, task_id) if task_id else None
+    if folder is None or not (folder / ".git").exists():
+        return repo
+    path = folder / try_git(repo.path, "rev-parse", "--show-prefix")  # the repo may be a folder of a bigger one
+    commands = {}
+    for name in ("test_command", "holdout_command"):  # `.venv/…` is only in the main folder
+        command = getattr(repo, name)
+        commands[name] = command if command_for_copy(command, path) != command else command_for_copy(command, repo.path)
+    return replace(repo, path=path, **commands)
+
+
+def repo_of(project: Project, task_id: str, fm: dict, name: str | None = None) -> Repo:
     wanted = name or str(fm.get("repo") or "")
     repos = [r for r in project.repos if r.name == wanted] or (
         project.repos if not wanted and len(project.repos) == 1 else [])
     if not repos:
         raise CaseError(f"task {task_id} names no repo of project '{project.slug}'; give one with --repo")
+    return repos[0]
+
+
+def task_repo(project: Project, task_id: str, name: str | None = None) -> tuple[Repo, dict]:
+    """The repo to look at, checked out on the task's branch."""
+    _, fm = find_task(project, task_id)
+    repo = checkout(repo_of(project, task_id, fm, name), task_id)
     branch = str(fm.get("branch") or "")
     if branch and not name:  # the task's branch is the one of its own repo
-        current = try_git(repos[0].path, "branch", "--show-current")
+        current = try_git(repo.path, "branch", "--show-current")
         if current != branch:
-            raise CaseError(f"repo '{repos[0].name}' is on branch '{current or '?'}', not on the task's '{branch}'")
-    return repos[0], fm
+            raise CaseError(f"repo '{repo.name}' is on branch '{current or '?'}', not on the task's '{branch}'")
+    return repo, fm
 
 
 def seal_path(project: Project, task_id: str) -> Path:
@@ -455,7 +492,7 @@ def summary(project: Project, task_id: str) -> list[str]:
     """What the user should see before accepting: the size of the change and what nobody has checked. Never a verdict."""
     try:
         first = task_repo(project, task_id)[0]
-        repos = [first, *(r for r in project.repos if r.name in load_seals(project, task_id) and r.name != first.name)]
+        repos = [first, *(checkout(r, task_id) for r in project.repos if r.name in load_seals(project, task_id) and r.name != first.name)]
     except CaseError:
         return []  # not a code task, or its branch is not checked out: the line of the seal says so
     out = []

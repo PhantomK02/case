@@ -697,8 +697,9 @@ def verify(project: Project, task_id: str | None = None, timeout: int = 280) -> 
                 return 1, f"FAIL {task_id}: repo '{repo_name}' is not in project.toml"
     if not repos:
         return 0, f"{project.slug}: no repos to verify"
+    import gates
     lines, failed = [], False
-    for r in repos:
+    for r in [gates.checkout(r, task_id) for r in repos]:
         branch = git_branch(r.path) or "?"
         if not r.path.is_dir():
             failed = True
@@ -762,6 +763,13 @@ def accept(project: Project, task_id: str, yes: bool) -> int:
             print("not accepted")
             return 1
     print(f"done: {gates.set_done(project, task_id)}")
+    import worktrees
+    try:
+        if gates.worktree_folder(gates.repo_of(project, task_id, fm), task_id).is_dir():
+            print(worktrees.remove(project, task_id))
+    except CaseError as exc:  # it may hold work, or the task has no repo: accepted all the same
+        if project.repos and "names no repo" not in str(exc):
+            print(exc)
     return 0
 
 
@@ -936,7 +944,7 @@ def review_context(project: Project, task_id: str, base: str | None = None, test
     repos = [r for r in project.repos if r.name == repo_name] or (project.repos if len(project.repos) == 1 else [])
     if not repos:
         raise CaseError(f"task {task_id} names no repo of project '{project.slug}' (field repo)")
-    repo = repos[0]
+    repo = gates.checkout(repos[0], task_id)
     if not repo.path.is_dir():
         raise CaseError(f"repo '{repo.name}' not found at {repo.path}")
     head = str(fm.get("branch") or "") or git_branch(repo.path) or "HEAD"
@@ -1257,6 +1265,13 @@ def main(argv: list[str] | None = None) -> int:
     dm = sub.add_parser("demo", help="see the checks work on a made-up project, in a temporary folder (no model)")
     dm.add_argument("--pause", type=float, default=0, metavar="SECONDS", help="wait after each answer, to read or record it")
     dm.add_argument("--keep", action="store_true", help="do not delete the temporary folder")
+    wt = sub.add_parser("worktree", help="a folder of its own for a task's branch, to work on two tasks at once; without "
+                                         "a task, list them")
+    task_argument(wt)
+    wt.add_argument("--project", help="default: CASE_PROJECT, the project folder you are in or the task's prefix")
+    wt.add_argument("--branch", help="the branch, if the task names none (it is written in the task)")
+    wt.add_argument("--base", help="where a new branch starts (default: the repo's base)")
+    wt.add_argument("--remove", action="store_true", help="remove the folder, if nothing in it would be lost; the branch stays")
     ac = sub.add_parser("accept", help="for the user: move a task from review to done")
     task_argument(ac)
     ac.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
@@ -1310,7 +1325,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.id_given and a.task and a.id_given.upper() != a.task.upper():
             ap.error(f"two tasks given: {a.id_given} and {a.task}")
         a.task = (a.id_given or a.task or "").upper() or None
-        if not a.task and a.cmd != "verify":
+        if not a.task and a.cmd not in ("verify", "worktree"):
             ap.error("give a task, for example SHOP-012")
 
     try:
@@ -1414,6 +1429,17 @@ def main(argv: list[str] | None = None) -> int:
             code, text = verify(project_of(vaults, a.project, a.task), a.task)
             print(text)
             return code
+        if a.cmd == "worktree":
+            import worktrees
+            if not a.task:
+                if a.remove or a.branch or a.base:
+                    raise CaseError("give a task, for example SHOP-012")
+                print("\n".join(worktrees.listing(pick_project(vaults, a.project))))
+                return 0
+            project = project_of(vaults, a.project, a.task)
+            print(worktrees.remove(project, a.task) if a.remove else
+                  "\n".join(worktrees.create(project, a.task, a.branch, a.base)))
+            return 0
         if a.cmd == "accept":
             return accept(project_of(vaults, a.project, a.task), a.task, a.yes)
         if a.cmd == "holdout":

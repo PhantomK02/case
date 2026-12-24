@@ -237,6 +237,8 @@ case.py preflight --task T            before a commit: identity, branch, secrets
 case.py secrets [--repo R] [--commits N]  look for secrets in past commits (never prints them)
 case.py seal --task T                 is the code still the one that was reviewed? (--approve seals it)
 case.py sabotage --task T             do the tests notice small faults in the changed lines? (Python)
+case.py worktree T [--branch B]       a folder of its own for the task's branch, to work on two tasks at once
+case.py worktree T --remove           remove it, unless something would be lost (`accept` does the same); no T: list them
 case.py accept --task T               for you: move a task from review to done
 case.py holdout [--project P]         for you: run the tests agents do not see, with their output
 case.py evaluate --task T             for you: run the repo's evaluation of its prompts or models (may cost money)

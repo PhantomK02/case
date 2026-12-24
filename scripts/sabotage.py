@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from case_core import CaseError, Repo
-from gates import base_commit, changed_files, git, run_quietly, top_folder
+from gates import command_for_copy, base_commit, changed_files, git, run_quietly, top_folder
 
 COMPARE = {ast.Lt: ("<", "<="), ast.LtE: ("<=", "<"), ast.Gt: (">", ">="), ast.GtE: (">=", ">"),
            ast.Eq: ("==", "!="), ast.NotEq: ("!=", "=="), ast.Is: ("is", "is not"), ast.In: ("in", "not in")}
@@ -144,17 +144,6 @@ def copy_repo(root: Path, target: Path) -> None:
         if source.is_file() and not source.is_symlink():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target / name)
-
-
-def command_for_copy(command: str, repo: Path) -> str:
-    """A test command that starts with a program inside the repo (.venv/…) has to find it from the copy."""
-    m = re.match(r"\s*(\"[^\"]+\"|\S+)", command)
-    program = m.group(1).strip('"') if m else ""
-    if re.search(r"[/\\]", program) and not Path(program).is_absolute():
-        for suffix in ("", ".exe", ".cmd", ".bat"):
-            if (repo / (program + suffix)).is_file():
-                return f'"{repo / (program + suffix)}"' + command[m.end():]
-    return command
 
 
 def stop_at_first(command: str) -> str:

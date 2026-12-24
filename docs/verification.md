@@ -112,6 +112,25 @@ written in `project.toml`. [`examples/support-triage`](../examples/support-triag
 - **What it does not see:** a model or an index that changes outside `paths`, such as an environment variable or a
   dependency. It also trusts the numbers the command writes.
 
+## Two tasks at once
+
+A repo's folder is on one branch at a time. To work on another task without touching it, give that task its own folder:
+
+```text
+python scripts/case.py worktree SHOP-012 --branch feature/retries
+```
+
+It creates `<repo>/.claude/worktrees/SHOP-012` on the task's branch (`git worktree`), writes the branch in the task if it
+named none, and says what is missing there because git does not keep it (`.env`, `node_modules`…). No file of the repo
+changes: git ignores the folder through `.git/info/exclude`. From then on `verify`, `seal`, `sabotage`, `preflight` and
+the review of that task look at that folder.
+
+- `accept` removes the folder, and so does `worktree SHOP-012 --remove`. Never its branch, and not if it has changes without a commit,
+  commits that are neither pushed nor in the base branch, or a file such as `.env` that is only there: it says which.
+- A test command that starts with a program in the repo, such as `.venv/bin/python`, uses the one of the main folder. If your
+  package is installed there in editable mode, the tests may load the code of the main folder instead of the task's.
+- Both folders share ports, databases and services: two apps cannot run on the same port.
+
 ## Acceptance
 
 ```text

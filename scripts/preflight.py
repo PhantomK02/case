@@ -10,7 +10,9 @@ import re
 import leaks
 from _vault import read_text, split_frontmatter
 from case_core import CaseError, Project
-from gates import base_commit, base_name, changed_files, find_task, git, seal_report, task_repo, top_folder, try_git
+from gates import (
+    base_commit, base_name, changed_files, checkout, find_task, git, seal_report, task_repo, top_folder, try_git,
+)
 
 OPEN_QUESTION = re.compile(r"\[(TO DECIDE|TBD|TODO|POR DECIDIR)\b[^\]]*\]", re.I)
 FROM_TEMPLATE = ("What must be true when the task is done, in one or two sentences.",
@@ -26,6 +28,7 @@ def ready(project: Project, task_id: str) -> list[str]:
     if fm.get("status") not in ("backlog", "in_progress"):
         missing.append(f"its status is '{fm.get('status', '')}', not backlog or in_progress")
     repo = next((r for r in project.repos if r.name == fm.get("repo")), None)
+    repo = checkout(repo, task_id) if repo else None
     branch = str(fm.get("branch") or "")
     if repo is None:
         missing.append(f"repo '{fm.get('repo', '')}' is not one of project.toml")

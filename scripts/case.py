@@ -1070,6 +1070,12 @@ def clean_briefs(inbox: Path) -> None:
             pass
 
 
+def secret_among(attach: list[Path] | None) -> str | None:
+    """The first attached file that holds secrets, by its own name or by that of the file it links to."""
+    from leaks import is_secret_file
+    return next((src.name for src in attach or [] if is_secret_file(src) or is_secret_file(src.resolve())), None)
+
+
 def attach_files(brief: str, attach: list[Path], folder: Path) -> str:
     """Copies inside the project's own brief folder: its reviewer may read them, other projects may not."""
     import shutil
@@ -1094,11 +1100,10 @@ def codex(project: Project, role: str, brief: str, model: str | None = None, tim
         return GEMINI_UNAVAILABLE, "", f"codex: no model for role '{role}' in [codex] of config.toml"
     if os.environ.get("CODEX_THREAD_ID", ""):  # Codex sets it for the commands it runs
         return GEMINI_UNAVAILABLE, "", "codex: this session is Codex already, so it would be the same model family"
-    from leaks import is_secret_file
     cmd = codex_review.codex_command()
     if not cmd:
         return GEMINI_UNAVAILABLE, "", "codex: the codex command was not found"
-    if secret := next((src.name for src in attach or [] if is_secret_file(src) or is_secret_file(src.resolve())), None):
+    if secret := secret_among(attach):
         return GEMINI_UNAVAILABLE, "", f"codex: {secret} was not attached: this kind of file holds secrets"
     inbox = brief_folder(project)
     folder = inbox / f"{role}-{uuid.uuid4().hex[:8]}"
@@ -1141,6 +1146,8 @@ def gemini(project: Project, role: str, brief: str, model: str | None = None, ti
     cmd = agy_command()
     if not cmd:
         return GEMINI_UNAVAILABLE, "", "gemini: the agy command was not found"
+    if secret := secret_among(attach):
+        return GEMINI_UNAVAILABLE, "", f"gemini: {secret} was not attached: this kind of file holds secrets"
     hooks = project.dir / ".agents" / "hooks.json"
     try:
         synced = json.loads(hooks.read_text(encoding="utf-8")) == agy_hooks()

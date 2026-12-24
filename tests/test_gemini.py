@@ -358,6 +358,19 @@ def test_bridge_rejects_a_missing_attachment(world, fake_agy, capsys):
     assert "attached file not found" in capsys.readouterr().err
 
 
+def test_bridge_does_not_attach_a_file_with_secrets(world, fake_agy, capsys):
+    secret = write(world["root"] / ".env.local", "x")
+    attach = ["gemini", "--role", "research", "--project", "billing", "--brief", "x", "--model", "gemini-4-neon-medium", "--attach"]
+    assert case.main([*attach, str(secret)]) == case.GEMINI_UNAVAILABLE
+    assert ".env.local was not attached" in capsys.readouterr().err and not fake_agy.exists()
+    link = world["root"] / "note.txt"
+    try:
+        link.symlink_to(secret)
+    except OSError:
+        return  # links need a permission here
+    assert case.main([*attach, str(link)]) == case.GEMINI_UNAVAILABLE and not fake_agy.exists()
+
+
 # --- phase 3: recordings and images ------------------------------------------------------------------
 
 def test_image_role_may_make_images_and_nothing_else(world):

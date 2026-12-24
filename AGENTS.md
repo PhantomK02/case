@@ -66,8 +66,8 @@ When an agent works, or when the user asks:
 - **Refutation.** A hypothesis, diagnosis or recommendation that will support a decision goes through `refuter` first, as the `researcher` skill says (Refutation). **Two rounds at most**; what still stands goes to the user
   as an open refutation. Not for inventories, descriptions or loose facts, nor for the cause of a bug that a failing test
   proves, or when the user asks to skip it.
-- **Two model families.** With `[gemini]` in `config.toml`, refutations, code reviews and `red-team` audits go to Gemini
-  first (`case.py gemini --role …`), and to the session's model when it exits with 3. Gemini only reads and has no shell:
+- **Two model families.** With `[gemini]` or `[codex]` in `config.toml`, refutations, code reviews and `red-team` audits go
+  to that family first (`case.py ask --role …`), and to the session's model when it exits with 3. It only reads:
   what needs a command goes in its brief. Record its answer with the model's name. It uses the user's quota: no needless
   repetitions.
 

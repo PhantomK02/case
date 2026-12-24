@@ -335,7 +335,7 @@ def test_agy_real_tool_names_follow_the_guard_outside_read_only(world):
 def test_research_prompt_carries_its_instructions(world):
     project = case.find_project("billing")
     research = case.gemini_prompt(project, "research", "Question: X")
-    assert "second researcher" in research and "# Second search (Gemini)" in research
+    assert "second researcher" in research and "# Second search (the other model family)" in research
     red_team = case.gemini_prompt(project, "red_team", "Audit auth module.")
     assert "offensive security auditor" in red_team and "# red-team: offensive security audit" in red_team
     assert "may generate images" not in red_team
@@ -434,7 +434,7 @@ def test_sync_writes_gemini_md_and_skills_for_antigravity(world, capsys):
     gmd = (world["billing"] / "GEMINI.md").read_text(encoding="utf-8")
     assert gmd.startswith(case.GEMINI_MARK)
     assert f"@[CASE shared rules]({ENGINE.as_posix()}/AGENTS.md)" in gmd
-    assert "## Running in Antigravity" in gmd and "do not call `case.py gemini`" in gmd
+    assert "## Running in Antigravity" in gmd and "`case.py ask` exits with 3" in gmd
     assert "## Project rules" in gmd and "Task prefix:" in gmd  # the same project part as CLAUDE.md
     skills = json.loads((world["billing"] / ".agents" / "skills.json").read_text(encoding="utf-8"))
     assert skills == {"entries": [{"path": (ENGINE / "codex" / "skills").as_posix()}]}

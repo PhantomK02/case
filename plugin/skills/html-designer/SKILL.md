@@ -83,7 +83,7 @@ pictures: never data (charts are SVG), never diagrams, never logos or anything o
 
 1. Decide the images in the direction (mode 2) or the layout (mode 3), and list them for the user with their
    slide before generating: each one costs quota and the brief leaves the machine (no confidential content in it).
-2. `python "$CASE_HOME/scripts/case.py" gemini --role image --out artifacts/<name>/img --brief "<for each image:
+2. `python "$CASE_HOME/scripts/case.py" ask --role image --out artifacts/<name>/img --brief "<for each image:
    slide and message, subject, palette in hex, style, aspect ratio, file name>"`. Gemini follows
    [references/image-brief.md](references/image-brief.md); CASE saves the images in `--out` and lists them.
 3. Look at every image before using it: no text or logos inside, consistent with the direction, nothing that

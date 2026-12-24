@@ -29,7 +29,7 @@ path = "../case-hub"
 
 # The second model family (optional): Gemini through the Antigravity CLI (agy), for the checks that should not be
 # done by the same model family as the author. Without this table, CASE uses only the session's model.
-# Models: run `agy models`.
+# Models: run `agy models`. Codex can do the same work (below).
 
 # [gemini]
 # refuter = "gemini-4-neon-high"       # refutes researcher's and optimizer's reports
@@ -37,3 +37,13 @@ path = "../case-hub"
 # red_team = "gemini-4-neon-high"      # read-only offensive security audit (refuted by Claude)
 # research = "gemini-4-neon-medium"    # researcher's second web search (Google)
 # image = "gemini-4-hydrogen-low"      # makes illustrations for html-designer (the image model is agy's own)
+
+# Codex as the other family, instead of Gemini or for some roles: each role goes in one table only. It needs the Codex
+# CLI (0.138 or newer) with your session started; it uses your Codex quota. Not for `image`.
+# On Windows it needs the MXC sandbox. If the sandbox does not work, CASE does not ask Codex.
+
+# [codex]
+# refuter = "gpt-5.5"
+# code_review = "gpt-5.5"
+# red_team = "gpt-5.5"
+# research = "gpt-5.5"

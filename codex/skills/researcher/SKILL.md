@@ -38,14 +38,14 @@ The question, the project's `project.md`, and whatever sources the question need
    or a commit for a repo. Keep what you checked apart from what you infer.
 4. On the web, prefer primary sources (official docs, papers, changelogs, repos) and date each one. For versions,
    prices or availability, make sure the source is recent. Compare options against explicit criteria in a table.
-   **Second search, with the other model family**: once you have your sources, ask Gemini to search on its own
-   (Google), for what you missed and what contradicts you:
-   `python "$CASE_HOME/scripts/case.py" gemini --role research --brief "<question and scope>. Sources already found: <URLs>."`
-   - Its answer is input, not evidence: open every new source you use and check it says what Gemini reports.
+   **Second search, with the other model family**: once you have your sources, ask it to search on its own,
+   for what you missed and what contradicts you:
+   `python "$CASE_HOME/scripts/case.py" ask --role research --brief "<question and scope>. Sources already found: <URLs>."`
+   - Its answer is input, not evidence: open every new source you use and check it says what the answer reports.
      Discard what you cannot confirm.
    - Mark in the report which sources came from the second search, and give every contradiction a place, even
      if you keep your conclusion.
-   - Exit 3 (no `[gemini]`, no `agy`, quota or error): note in the report that there was no second search.
+   - Exit 3 (not configured, quota or error): note in the report that there was no second search.
    - Skip it for questions about a repo, or when the user asks for a quick answer.
 5. End with a recommendation and, if useful, proposed tasks (not created).
 6. Add the report to the Research list in `project.md`, with one line of description.
@@ -63,10 +63,10 @@ dossiers, or when the user says so.
    assumptions and **what would break it**. Explain, do not sell: say what is weak.
 2. **Round 1.** Launch the refuter, **from the other model family when you can**: a refuter that shares your model
    shares your blind spots. Run
-   `python "$CASE_HOME/scripts/case.py" gemini --role refuter --brief "<refutation file>, round N. <the claims in scope>"`.
-   - Exit 0: the answer is Gemini's refutation. Copy it into the refuter's sections of the refutation file as it
-     is, adding `Refuter: Gemini (<model from the last stderr line>)`; Gemini is read-only and writes nothing.
-   - Exit 3 (no `[gemini]` in `config.toml`, no `agy`, quota or error): say so in one line and launch the refuter
+   `python "$CASE_HOME/scripts/case.py" ask --role refuter --brief "<refutation file>, round N. <the claims in scope>"`.
+   - Exit 0: the answer is the refutation. Copy it into the refuter's sections of the refutation file as it
+     is, adding `Refuter: <Gemini or Codex> (<model>)` from the last stderr line; it writes nothing itself.
+   - Exit 3 (not configured, quota or error): say so in one line and launch the refuter
      on your own model as below.
 Load the `refuter` skill (`$refuter`, or read `codex/skills/refuter/SKILL.md`) and follow it in this same turn,
 naming the file and the round. While refuting, forget that you were the author: work only with the refutation

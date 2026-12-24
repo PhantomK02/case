@@ -27,16 +27,16 @@ testing against deployed environments.
 
 ## Two model families (cross-family by default)
 
-Because `red-team` reads untrusted or hostile content (prompts, RAG documents, configs), it should run **read-only
-without a shell** on Gemini first:
+Because `red-team` reads untrusted or hostile content (prompts, RAG documents, configs), it should run **read-only**
+on the other model family first:
 
 ```text
-python "$CASE_HOME/scripts/case.py" gemini --role red_team --brief "<scope, commit/files and questions>"
+python "$CASE_HOME/scripts/case.py" ask --role red_team --brief "<scope, commit/files and questions>"
 ```
 
-- **Exit 0:** Gemini's answer is the audit. The caller (`pm`) writes it into
-  `research/YYYY-MM-DD-<topic>-redteam.md` from `$CASE_HOME/templates/audit.md` and records `author_model: Gemini (<model>)`.
-- **Exit 3** (no `[gemini]`, no `agy`, quota or error): run `red-team` on the session's model, as a read-only subagent
+- **Exit 0:** the answer is the audit. The caller (`pm`) writes it into
+  `research/YYYY-MM-DD-<topic>-redteam.md` from `$CASE_HOME/templates/audit.md` and records `author_model: <family> (<model>)`.
+- **Exit 3** (not configured, quota or error): run `red-team` on the session's model, as a read-only subagent
   if the host has them, and record that author and refuter share the same model family if applicable.
 
 ## Steps
@@ -65,8 +65,8 @@ python "$CASE_HOME/scripts/case.py" gemini --role red_team --brief "<scope, comm
      **immediately**, marked `unrefuted`, without waiting for refutation.
    - **Findings with a clear PoC spec** grounded in exact code/config: evidence, no refutation required unless
      disputed.
-   - **Theoretical findings or findings without a concrete PoC:** send to `refuter` (on **Claude**, the opposite
-     family from Gemini) to strip false positives. Two rounds at most.
+   - **Theoretical findings or findings without a concrete PoC:** send to `refuter` (on **Claude**, not on the
+     family that audited) to strip false positives. Two rounds at most.
 5. **Save and link:** record the report in `research/YYYY-MM-DD-<topic>-redteam.md` (`template: audit-v1`,
    `kind: red-team`) and add it to the Research list in `project.md`. Do not create tasks; propose them for `pm`.
 

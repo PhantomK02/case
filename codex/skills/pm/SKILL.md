@@ -109,15 +109,15 @@ them all at once, followed by one review.
 
 Review the change **from the other model family when you can**, so that the reviewer does not share the author's
 blind spots:
-`python "$CASE_HOME/scripts/case.py" gemini --role code_review --task <ID>` (add `--base <branch>` when the base is not
-the repo's default). Gemini has no shell: the command itself adds the task's diff, commits, uncommitted work, the
+`python "$CASE_HOME/scripts/case.py" ask --role code_review --task <ID>` (add `--base <branch>` when the base is not
+the repo's default). That reviewer only reads: the command itself adds the task's diff, commits, uncommitted work, the
 code's fingerprint and the result of `case.py verify` to its brief. For Python changes, run
 `python "$CASE_HOME/scripts/case.py" sabotage --task <ID>` first and pass its output with `--brief`: the faults that the
 tests do not notice are evidence for the reviewer.
 
-- Exit 0: Gemini's answer is the review (verdict, test result, findings). Record it in the task with
-  `Reviewer: Gemini (<model>)` from the last stderr line.
-- Exit 3 (no `[gemini]`, no `agy`, quota or error): say so in one line and launch `code-reviewer` on your own
+- Exit 0: the answer is the review (verdict, test result, findings). Record it in the task with
+  `Reviewer: Gemini (<model>)` or `Codex (<model>)`, from the last stderr line.
+- Exit 3 (not configured, quota or error): say so in one line and launch `code-reviewer` on your own
   model as below.
 
 Load the `code-reviewer` skill (`$code-reviewer`, or read `codex/skills/code-reviewer/SKILL.md`) and follow it in

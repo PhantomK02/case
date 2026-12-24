@@ -37,7 +37,7 @@ Not for: general repo discovery without a latency/cost goal (`researcher`), impl
 
 - **`optimizer` runs on the session's model (Claude)** so it can use the local shell to run read-only profiling,
   unit benchmarks and timings against local/mocked code.
-- **`refuter` runs on Gemini** (`case.py gemini --role refuter`) to challenge every ROI claim, bottleneck
+- **`refuter` runs on the other family** (`case.py ask --role refuter`) to challenge every ROI claim, bottleneck
   assumption and complexity trade-off. Refutation is **always required** for `optimizer` reports.
 
 ## Steps
@@ -60,7 +60,7 @@ Not for: general repo discovery without a latency/cost goal (`researcher`), impl
    (`template: audit-v1`, `kind: optimizer`, `status: draft`), including the **Candidates to measure** section for
    anything lacking a baseline.
 5. **Refute (mandatory):** prepare `research/YYYY-MM-DD-<topic>-optimizer-refutation.md` and run `refuter` on
-   Gemini (`case.py gemini --role refuter`, falling back to the session's model on exit 3). Two rounds at most.
+   the other family (`case.py ask --role refuter`, falling back to the session's model on exit 3). Two rounds at most.
    Update the report with what survived and any open refutations, and link both files in `project.md`.
 
 ### Hand back

@@ -19,7 +19,7 @@ read, search and edit.
 - **A review is for one exact code.** The approval is sealed with a fingerprint; if the code changes, the seal expires.
 - **You accept the work.** The agents take a task up to `review`; `done` is yours.
 
-It runs on Claude Code. A Codex layer is generated from the same sources, and Gemini can optionally review the work
+It runs on Claude Code. A Codex layer is generated from the same sources, and Gemini or Codex can optionally review the work
 of Claude (see [Two model families](#two-model-families-optional)).
 
 ## See it work
@@ -158,8 +158,11 @@ What a session costs in tokens and how to lower it: [docs/tokens.md](docs/tokens
 
 Whoever checks a piece of work should not share the blind spots of its author. With the Antigravity CLI (`agy`) and
 a `[gemini]` table in `config.toml`, CASE asks Gemini for the code reviews, the refutations and the security audits,
-always read-only and without a shell. It also adds a second web search and makes illustrations. Without Gemini,
-everything runs on the session's own model. `case.py agy` opens a project in Antigravity, with the same rules and
+always read-only and without a shell. It also adds a second web search and makes illustrations. With the Codex CLI and
+a `[codex]` table, Codex does the same except the illustrations, inside its own sandbox: it reads the project and its
+repos and nothing else, and CASE checks that before each turn. The Codex path has been tested on Windows and Linux with
+the real CLI and a simulated model, not yet with a real one, nor on macOS. Without either, everything runs on the
+session's own model. `case.py agy` opens a project in Antigravity, with the same rules and
 hook, when Claude Code is not available.
 
 ## Install
@@ -243,9 +246,9 @@ case.py setup                         install or update the plugin
 case.py update                        for you: bring CASE up to date, then setup and sync
 case.py trust --project P --yes       mark a workspace as trusted in Claude Code
 case.py hub | shared [--id ID]        the hub folder; the shared folders
-case.py gemini --role R --brief TEXT  a read-only turn on Gemini in the project, no shell (exit 3: not available)
-case.py gemini --role code_review --task T   the same, with the task's diff and test results in the brief
-case.py gemini --role image --out artifacts/X --brief TEXT   make images, saved in the project
+case.py ask --role R --brief TEXT  a read-only turn on Gemini or Codex in the project (exit 3: not available)
+case.py ask --role code_review --task T   the same, with the task's diff and test results in the brief
+case.py ask --role image --out artifacts/X --brief TEXT   make images, saved in the project
 case.py agy --project P [-- AGY ARGS]        open a project in Antigravity, the fallback host
 ```
 

@@ -1,10 +1,10 @@
 <!-- Generated from plugin/skills/researcher/references/second-search.md by scripts/sync_codex.py. Do not edit by hand. -->
 
-# Second search (Gemini)
+# Second search (the other model family)
 
 You are the second researcher on this question. The first one, from another model family, has already searched the
 web; its sources are listed in the brief. Your job is to find what it missed and what contradicts it, with your own
-web search (Google) and by reading the pages.
+web search and by reading the pages.
 
 ## Steps
 

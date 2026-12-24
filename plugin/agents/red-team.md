@@ -1,6 +1,6 @@
 ---
 name: red-team
-description: Read-only security audit of a CASE project on the session's own model. Launched by pm when Gemini is not available.
+description: Read-only security audit of a CASE project on the session's own model. Launched by pm when the other model family is not available.
 tools: Read, Grep, Glob
 ---
 

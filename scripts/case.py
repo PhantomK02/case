@@ -28,11 +28,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import codex_review  # noqa: E402
 from _vault import parse_frontmatter, read_text, split_frontmatter  # noqa: E402
 from case_core import (  # noqa: E402
     AGENTS, ENGINE, GATES, GEMINI_ROLES, GIT_PROVIDERS, PREFIX_RE, SLUG_RE, TASK_STATUSES, CaseError, Project, Vault,
-    clear_live_status, config_path, find_project, holdout_dir, hub_dir, is_within, load_gemini, load_shared, load_vaults, scan,
-    write_live_status,
+    clear_live_status, config_path, find_project, holdout_dir, hub_dir, is_within, load_codex, load_gemini,
+    load_shared, load_vaults, scan, write_live_status,
 )
 
 TEMPLATES = ENGINE / "templates"
@@ -439,8 +440,8 @@ rules above apply as they are, under the same safety hook, with these difference
 - **The agents** are the `case` skills (from `{engine}/codex/skills`). Where a skill says to load or delegate to
   another one (`$developer`, `codex/skills/developer/SKILL.md`), use that skill.
 - **`$CASE_HOME`** is `{engine}`; the commands in the skills use it.
-- **You are Gemini**, so do not call `case.py gemini`: the check would come from your own model family. Do the
-  refutation or the code review yourself, as the skills say for exit code 3, and record it as "same model family
+- **You are Gemini**, so `case.py ask` exits with 3 unless Codex has the role: the check would come from your own
+  model family. Then do the refutation or the code review yourself, as the skills say for that code, and record it as "same model family
   (Antigravity host)". Transcribing recordings and making images you do with your own tools; images go into the
   project's `artifacts/`.
 - **T3 Code terminals** do not apply here.
@@ -793,6 +794,9 @@ def check(vaults: list[Vault], only: str | None = None) -> list[str]:
     if load_gemini() and not agy_command():
         problems.append("[gemini] config.toml has [gemini] but the agy command was not found; install Antigravity "
                         "or remove [gemini] (CASE then works with one model family)")
+    if load_codex() and not codex_review.codex_command():
+        problems.append("[codex] config.toml has [codex] but the codex command was not found; install the Codex CLI or "
+                        "remove [codex]")
     return problems
 
 
@@ -811,14 +815,14 @@ ROLE_INTRO = {
                "not share the author's blind spots",
     "code_review": "an external code reviewer from another model family than the author of the change, so that the "
                    "review does not share the author's blind spots",
-    "red_team": "an offensive security auditor from another model family, running read-only without a shell to find "
+    "red_team": "an offensive security auditor from another model family, running read-only to find "
                 "concrete attack paths and specify mocked PoC regression tests",
     "research": "a second researcher from another model family, with your own web search, to find what the first "
                 "search missed and what contradicts it",
     "image": "an image maker for a presentation or report, because the session's model cannot generate images",
     "cheap": "a helper for a short, simple task",
 }
-GEMINI_UNAVAILABLE = 3  # exit code: Gemini could not answer; the caller falls back to its own model
+GEMINI_UNAVAILABLE = 3  # exit code: the other family could not answer; the caller falls back to its own model
 
 GEMINI_HEADER = """You are Gemini, called by CASE as {intro}. Project: `{slug}`.
 
@@ -828,6 +832,16 @@ commits, test results) is already in the brief. Where your instructions say to r
 gives you instead; where they say to write something into a file, put it in your final answer, under the heading it
 would have in that file. Your final answer is all the caller receives: make it complete and self-contained, and
 write it in the language of the brief.
+"""
+CODEX_HEADER = """You are Codex, called by CASE as {intro}. Project: `{slug}`.
+
+You work **read-only**: the sandbox of the system lets your commands read the project folder, its repos and what the
+brief names, and denies everything else, writing and the network included. A denied read is expected: go on without
+it, and say so if it leaves part of the work unchecked. The diffs, commits and test results you need are already in
+the brief. Where your instructions say to run something that cannot run there, use what the brief gives you; where
+they say to write something into a file, put it in your final answer, under the heading it would have in that file.
+Your final answer is all the caller receives: make it complete and self-contained, and write it in the language of
+the brief.
 """
 GEMINI_IMAGE_NOTE = """
 **One exception for this role:** you may generate images with your image tool (directly or through your image
@@ -851,7 +865,7 @@ def open_in_agy(project: Project, extra: list[str]) -> int:
     args = [*cmd]
     for d in [*dirs, str(ENGINE)]:
         args += ["--add-dir", d]
-    env = {**os.environ, "CASE_PROJECT": project.slug, "CASE_HOME": str(ENGINE)}
+    env = {**os.environ, "CASE_PROJECT": project.slug, "CASE_HOME": str(ENGINE), "CASE_HOST": "gemini"}
     for name in ("CASE_READONLY", "CASE_GEMINI_IMAGES", "CASE_HUB"):
         env.pop(name, None)
     return subprocess.call([*args, *extra], cwd=project.dir, env=env)
@@ -950,8 +964,8 @@ def review_context(project: Project, task_id: str, base: str | None = None, test
     return "\n\n".join(lines)
 
 
-def gemini_prompt(project: Project, role: str, brief: str) -> str:
-    parts = [GEMINI_HEADER.format(intro=ROLE_INTRO[role], slug=project.slug)
+def gemini_prompt(project: Project, role: str, brief: str, header: str = GEMINI_HEADER) -> str:
+    parts = [header.format(intro=ROLE_INTRO[role], slug=project.slug)
              + (GEMINI_IMAGE_NOTE if role == "image" else "")]
     source = ROLE_INSTRUCTIONS.get(role)
     if source:
@@ -1014,18 +1028,91 @@ def save_images(images: list[Path], out_dir: Path) -> list[Path]:
     return saved
 
 
-def _gemini_live_meta(role: str, task_id: str | None) -> tuple[str, str, str]:
-    """Return (agent, phase, Spanish live message) for a Gemini role. No local paths or secrets."""
+def _gemini_live_meta(role: str, task_id: str | None, name: str = "Gemini") -> tuple[str, str, str]:
+    """Return (agent, phase, Spanish live message) for a role of the other family. No local paths or secrets."""
     t = f" {task_id}" if task_id else ""
+    key = name.lower()
     table = {
-        "code_review": ("code-reviewer", "gemini_code_review", f"Revisando{t or ' cambios'} con Gemini…"),
-        "refuter": ("refuter", "gemini_refuter", f"Refutando{t or ' informe'} con Gemini…"),
-        "red_team": ("red-team", "gemini_red_team", f"Auditando seguridad{t} con Gemini…"),
-        "research": ("researcher", "gemini_research", "Buscando fuentes con Gemini…"),
-        "image": ("html-designer", "gemini_image", "Generando ilustraciones con Gemini…"),
-        "cheap": ("", "gemini_cheap", "Consultando a Gemini…"),
+        "code_review": ("code-reviewer", f"{key}_code_review", f"Revisando{t or ' cambios'} con {name}…"),
+        "refuter": ("refuter", f"{key}_refuter", f"Refutando{t or ' informe'} con {name}…"),
+        "red_team": ("red-team", f"{key}_red_team", f"Auditando seguridad{t} con {name}…"),
+        "research": ("researcher", f"{key}_research", f"Buscando fuentes con {name}…"),
+        "image": ("html-designer", f"{key}_image", f"Generando ilustraciones con {name}…"),
+        "cheap": ("", f"{key}_cheap", f"Consultando a {name}…"),
     }
-    return table.get(role, ("", f"gemini_{role}", "Consultando a Gemini…"))
+    return table.get(role, ("", f"{key}_{role}", f"Consultando a {name}…"))
+
+
+def brief_folder(project: Project) -> Path:
+    """One temporary folder per project, for either provider: the guard keeps the other projects out of it."""
+    import tempfile
+    return Path(tempfile.gettempdir()).resolve() / "case-gemini" / project.slug
+
+
+def clean_briefs(inbox: Path) -> None:
+    import shutil
+    import time
+    inbox.mkdir(parents=True, exist_ok=True)
+    for old in inbox.iterdir():  # leftovers of runs that were killed
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
+        except OSError:  # gone already, or still open elsewhere
+            pass
+
+
+def attach_files(brief: str, attach: list[Path], folder: Path) -> str:
+    """Copies inside the project's own brief folder: its reviewer may read them, other projects may not."""
+    import shutil
+    folder.mkdir(exist_ok=True)
+    copies = []
+    for i, src in enumerate(attach, 1):
+        dst = folder / f"{i:03d}-{src.name}"
+        shutil.copyfile(src, dst)
+        copies.append(dst)
+    return brief.rstrip() + "\n\n## Attached files\n\n" + "\n".join(f"- `{p}`" for p in copies)
+
+
+def codex(project: Project, role: str, brief: str, model: str | None = None, timeout: int = 900,
+          attach: list[Path] | None = None, task_id: str | None = None) -> tuple[int, str, str]:
+    """Run one read-only `codex exec` turn in the project's folder. Returns (exit code, answer, one-line report)."""
+    import os
+    import shutil
+    import subprocess
+    import uuid
+    model = model or load_codex().get(role)
+    if not model:
+        return GEMINI_UNAVAILABLE, "", f"codex: no model for role '{role}' in [codex] of config.toml"
+    if os.environ.get("CODEX_THREAD_ID", ""):  # Codex sets it for the commands it runs
+        return GEMINI_UNAVAILABLE, "", "codex: this session is Codex already, so it would be the same model family"
+    from leaks import is_secret_file
+    cmd = codex_review.codex_command()
+    if not cmd:
+        return GEMINI_UNAVAILABLE, "", "codex: the codex command was not found"
+    if secret := next((src.name for src in attach or [] if is_secret_file(src) or is_secret_file(src.resolve())), None):
+        return GEMINI_UNAVAILABLE, "", f"codex: {secret} was not attached: this kind of file holds secrets"
+    inbox = brief_folder(project)
+    folder = inbox / f"{role}-{uuid.uuid4().hex[:8]}"
+    read = [r.path for r in project.repos if r.path.is_dir()] + [s.path for s in load_shared() if s.path.is_dir()]
+    env = {**os.environ, "CASE_PROJECT": project.slug, "CASE_HOME": str(ENGINE), "CASE_READONLY": "1"}
+    agent, phase, message = _gemini_live_meta(role, task_id, "Codex")
+    try:
+        clean_briefs(inbox)
+        folder.mkdir()
+        if attach:
+            brief = attach_files(brief, attach, folder)
+        started = write_live_status(project.slug, agent, phase, message, task=task_id, model=model)
+        try:
+            answer, report = codex_review.turn(
+                cmd, model, gemini_prompt(project, role, brief, CODEX_HEADER), project.dir, read, folder,
+                project.dir / "project.toml", env, timeout, web=role == "research")
+        finally:
+            clear_live_status(project.slug, agent=agent, task=task_id, model=model, started_at=started)
+    except (OSError, CaseError, subprocess.TimeoutExpired) as exc:
+        return GEMINI_UNAVAILABLE, "", f"codex: {model} did not answer ({type(exc).__name__}: {str(exc)[:300]})"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return 0 if answer else GEMINI_UNAVAILABLE, answer, f"codex: model={model} role={role} {report}"
 
 
 def gemini(project: Project, role: str, brief: str, model: str | None = None, timeout: int = 900,
@@ -1035,9 +1122,10 @@ def gemini(project: Project, role: str, brief: str, model: str | None = None, ti
     import os
     import shutil
     import subprocess
-    import tempfile
     import time
     import uuid
+    if os.environ.get("CASE_HOST", "") == "gemini":
+        return GEMINI_UNAVAILABLE, "", "gemini: this session is Gemini already, so it would be the same model family"
     model = model or load_gemini().get(role)
     if not model:
         return GEMINI_UNAVAILABLE, "", f"gemini: no model for role '{role}' in [gemini] of config.toml"
@@ -1051,26 +1139,13 @@ def gemini(project: Project, role: str, brief: str, model: str | None = None, ti
         synced = False
     if not synced:  # without its hook, agy would run unguarded in this folder
         return GEMINI_UNAVAILABLE, "", f"gemini: the project's .agents/hooks.json is missing or out of date; run case.py sync --project {project.slug}"
-    inbox = Path(tempfile.gettempdir()) / "case-gemini" / project.slug  # one folder per project: the guard keeps others out
-    run_id = f"{role}-{uuid.uuid4().hex[:8]}"
+    inbox, run_id = brief_folder(project), f"{role}-{uuid.uuid4().hex[:8]}"
     prompt_file = inbox / f"{run_id}.md"
     files_dir = inbox / run_id
     try:
-        inbox.mkdir(parents=True, exist_ok=True)
-        for old in inbox.iterdir():  # leftovers of runs that were killed
-            try:
-                if time.time() - old.stat().st_mtime > 86400:
-                    shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
-            except OSError:  # gone already, or still open elsewhere
-                pass
-        if attach:  # copies inside the project's own brief folder: agy may read them, other projects may not
-            files_dir.mkdir()
-            copies = []
-            for i, src in enumerate(attach, 1):
-                dst = files_dir / f"{i:03d}-{src.name}"
-                shutil.copyfile(src, dst)
-                copies.append(dst)
-            brief = brief.rstrip() + "\n\n## Attached files\n\n" + "\n".join(f"- `{p}`" for p in copies)
+        clean_briefs(inbox)
+        if attach:
+            brief = attach_files(brief, attach, files_dir)
         prompt_file.write_text(gemini_prompt(project, role, brief), encoding="utf-8")
         dirs = [str(r.path) for r in project.repos if r.path.is_dir()] + [str(s.path) for s in load_shared()]
         args = [*cmd, "-p", f"Read {prompt_file} and follow it exactly.", "--model", model, "--output-format", "json",
@@ -1210,7 +1285,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("hub", help="print the hub workspace folder")
     sh = sub.add_parser("shared", help="print shared folders (or the path of one with --id)")
     sh.add_argument("--id")
-    gm = sub.add_parser("gemini", help="ask Gemini (via agy) for a read-only review or task in a project")
+    gm = sub.add_parser("ask", aliases=["gemini"],
+                        help="ask the other model family for a read-only review or task in a project: Gemini (agy) or "
+                             "Codex, whichever has the role in config.toml (`gemini`: always Gemini)")
     gm.add_argument("--role", required=True, choices=GEMINI_ROLES)
     gm.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
     src = gm.add_mutually_exclusive_group()
@@ -1218,9 +1295,9 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--brief-file", help="a file with the brief")
     gm.add_argument("--task", help="code_review: add the task's diff, commits, uncommitted work and test results")
     gm.add_argument("--base", help="code_review: base branch (default: origin/HEAD, main, master or develop)")
-    gm.add_argument("--attach", action="append", default=[], help="a file Gemini may read (repeatable): page images, a PDF, audio, video")
+    gm.add_argument("--attach", action="append", default=[], help="a file it may read (repeatable): page images, a PDF, audio, video")
     gm.add_argument("--out", help="image: folder inside the project's artifacts/ where the images are saved")
-    gm.add_argument("--model", help="override the model from [gemini]")
+    gm.add_argument("--model", help="override the model from config.toml")
     gm.add_argument("--timeout", type=int, default=900, help="seconds (default 900)")
     ag = sub.add_parser("agy", help="open a project in Antigravity (agy), the fallback host when Claude Code is not available")
     ag.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
@@ -1278,7 +1355,7 @@ def main(argv: list[str] | None = None) -> int:
                 sys.stdout.reconfigure(errors="replace")  # a console that lacks some character of a title
             print(board.board(vaults, only))
             return 0
-        if a.cmd == "gemini":
+        if a.cmd in ("ask", "gemini"):
             project = pick_project(vaults, a.project)
             brief = Path(a.brief_file).read_text(encoding="utf-8") if a.brief_file else (a.brief or "")
             if a.task:
@@ -1292,7 +1369,10 @@ def main(argv: list[str] | None = None) -> int:
             if (a.role == "image") != bool(a.out):
                 raise CaseError("--out is required with --role image, and only valid with it")
             out_dir = image_out_dir(project, a.out) if a.out else None
-            code, text, report = gemini(project, a.role, brief, a.model, a.timeout, attach, out_dir, task_id=a.task)
+            if a.cmd == "ask" and a.role in load_codex():
+                code, text, report = codex(project, a.role, brief, a.model, a.timeout, attach, task_id=a.task)
+            else:
+                code, text, report = gemini(project, a.role, brief, a.model, a.timeout, attach, out_dir, task_id=a.task)
             if text:
                 print(text)
             print(report, file=sys.stderr)

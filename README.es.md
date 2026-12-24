@@ -21,7 +21,7 @@ Markdown que puedes leer, buscar y editar.
   caduca.
 - **El trabajo lo aceptas tú.** Los agentes llevan una tarea hasta `review`; el `done` es tuyo.
 
-Funciona con Claude Code. La capa de Codex se genera desde las mismas fuentes y, si quieres, Gemini puede revisar el
+Funciona con Claude Code. La capa de Codex se genera desde las mismas fuentes y, si quieres, Gemini o Codex pueden revisar el
 trabajo de Claude (ver [Dos familias de modelos](#dos-familias-de-modelos-opcional)).
 
 ## Míralo funcionar
@@ -171,8 +171,11 @@ Qué gasta una sesión en tokens y cómo bajarlo: [docs/tokens.md](docs/tokens.m
 
 Quien revisa un trabajo no debería compartir los puntos ciegos de quien lo hizo. Con la CLI de Antigravity (`agy`) y
 una tabla `[gemini]` en `config.toml`, CASE pide a Gemini las revisiones de código, las refutaciones y las auditorías
-de seguridad, siempre en solo lectura y sin shell. También añade una segunda búsqueda web y genera ilustraciones. Sin
-Gemini, todo se hace con el modelo de la sesión. `case.py agy` abre un proyecto en Antigravity, con las mismas reglas
+de seguridad, siempre en solo lectura y sin shell. También añade una segunda búsqueda web y genera ilustraciones. Con la CLI de
+Codex y una tabla `[codex]`, Codex hace lo mismo salvo las ilustraciones, dentro de su propio sandbox: lee el proyecto y
+sus repos y nada más, y CASE lo comprueba antes de cada turno. Codex está probado en Windows y Linux con la CLI real y
+un modelo simulado; todavía no con uno real, ni en macOS. Sin ninguno de los dos, todo se hace con el modelo de la
+sesión. `case.py agy` abre un proyecto en Antigravity, con las mismas reglas
 y el mismo hook, cuando Claude Code no está disponible.
 
 ## Instalación

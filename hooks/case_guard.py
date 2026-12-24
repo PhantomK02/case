@@ -6,7 +6,7 @@ The project comes from CASE_PROJECT (set by the workspace settings and by TARS).
 Everything else is blocked, as are shell commands that name other projects, dangerous commands and the
 project's own `deny` rules. shell_reader.py tells the words of a command from the text it carries (a commit message,
 a search pattern, a heredoc); a command it cannot read gets the strict search over its whole text. Exit code 2 blocks the call; the reason goes to stderr, where the agent reads it.
-With CASE_READONLY=1 (external reviewers run by `case.py gemini`) nothing may be written and no shell runs.
+With CASE_READONLY=1 (external reviewers run by `case.py ask`) nothing may be written and no shell runs.
 
 It is a guard rail, not a sandbox: a shell command can still reach paths it does not spell out.
 """
@@ -413,7 +413,7 @@ def main() -> None:
         foreign += [v.path for v in vaults if not is_within(project.dir, v.path)]
         foreign += [claude_memory_dir(p.dir) for p in projects if p.slug != slug]
         foreign += [hub]
-        # Briefs that case.py gemini leaves for other projects' Gemini sessions, and other projects' live status.
+        # Briefs that case.py ask leaves for other projects' reviewers, and other projects' live status.
         foreign += [temp / "case-gemini" / p.slug for p in projects if p.slug != slug]
         foreign += [temp / LIVE_STATUS_DIR_NAME / f"{p.slug}.json" for p in projects if p.slug != slug]
         # The project's settings are the user's: an agent that could edit them could remove this hook or plant

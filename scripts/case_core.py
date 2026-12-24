@@ -176,21 +176,34 @@ def load_shared(path: Path | None = None) -> list[Shared]:
 
 
 GEMINI_ROLES = ("refuter", "code_review", "red_team", "research", "image", "cheap")
+CODEX_ROLES = tuple(r for r in GEMINI_ROLES if r != "image")  # it reads and answers, no more
+
+
+def _load_models(provider: str, roles: tuple[str, ...], path: Path | None) -> dict[str, str]:
+    path = path or config_path()
+    table = _load_toml(path).get(provider, {})
+    if not isinstance(table, dict):
+        raise CaseError(f"{path.name}: [{provider}] must be a table of role = \"model\"")
+    out = {}
+    for role, model in table.items():
+        if role not in roles:
+            raise CaseError(f"{path.name}: unknown [{provider}] role '{role}' (known: {', '.join(roles)})")
+        if not isinstance(model, str) or not model.strip():
+            raise CaseError(f"{path.name}: [{provider}] {role} must be a model name")
+        out[role] = model.strip()
+    return out
 
 
 def load_gemini(path: Path | None = None) -> dict[str, str]:
     """[gemini] in config.toml: the Gemini model for each role CASE hands to the other model family."""
-    path = path or config_path()
-    table = _load_toml(path).get("gemini", {})
-    if not isinstance(table, dict):
-        raise CaseError(f"{path.name}: [gemini] must be a table of role = \"model\"")
-    out = {}
-    for role, model in table.items():
-        if role not in GEMINI_ROLES:
-            raise CaseError(f"{path.name}: unknown [gemini] role '{role}' (known: {', '.join(GEMINI_ROLES)})")
-        if not isinstance(model, str) or not model.strip():
-            raise CaseError(f"{path.name}: [gemini] {role} must be a model name")
-        out[role] = model.strip()
+    return _load_models("gemini", GEMINI_ROLES, path)
+
+
+def load_codex(path: Path | None = None) -> dict[str, str]:
+    """[codex] in config.toml: the same for Codex. A role goes to one of the two, so it cannot be in both."""
+    out = _load_models("codex", CODEX_ROLES, path)
+    if both := sorted(set(out) & set(load_gemini(path))):
+        raise CaseError(f"{(path or config_path()).name}: {', '.join(both)} in both [gemini] and [codex]; keep each role in one")
     return out
 
 

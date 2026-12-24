@@ -133,6 +133,6 @@ isolation use a container, a virtual machine or a separate user account.
 | Agents not running `case.py accept`; with the `done` gate, not closing a task | `done` is decided by you, without the `done` gate |
 | With the `seal` gate, committing only sealed code | Whether the review behind a seal was good |
 | The project's `deny` rules | Rules with `level = "warn"` or without `deny` |
-| Gemini reviewers: no writing and no shell; reviewers launched as `case:…` subagents: no writing | Reviewers whose skill is loaded in the main session being read-only |
+| Gemini reviewers: no writing and no shell; Codex reviewers: its sandbox, checked before each turn, no writing, no network and no reading outside the project or files that hold secrets; reviewers launched as `case:…` subagents: no writing | Reviewers whose skill is loaded in the main session being read-only |
 | Format of tasks and projects, when `case.py check` runs | Two rounds of refutation at most |
 | | Asking before spending on paid model calls |

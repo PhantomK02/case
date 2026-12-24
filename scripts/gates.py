@@ -550,13 +550,14 @@ def keep_sabotage(project: Project, task_id: str, repo: Repo, reviewed: str, cod
     path.write_text(json.dumps({"schema": 1, "task": task_id, "repos": kept}, indent=2) + "\n", encoding="utf-8")
 
 
-CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".go", ".rs", ".java", ".kt", ".scala", ".cs", ".php",
+CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte", ".go", ".rs", ".java", ".kt", ".scala", ".cs", ".php",
         ".rb", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".sh", ".ps1", ".tf"}
 TEST_NAME = re.compile(r"(^|/)(tests?|specs?|__tests__)/|(^|/)test_[^/]*$|(^|/)conftest\.py$|[._-](test|spec)s?\.[^/.]+$|(Test|Tests|Spec)\.\w+$")
 
 
 def _changes(project: Project, task_id: str, repo: Repo) -> list[str]:
     import evals
+    import sabotage
     seal = load_seals(project, task_id).get(repo.name)
     start = seal["base"] if seal else base_commit(repo.path, repo.base)
     sizes = changed_sizes(repo.path, start)
@@ -574,7 +575,7 @@ def _changes(project: Project, task_id: str, repo: Repo) -> list[str]:
         look.append("code changed and no test did")
     if gone := [p for p, content in files.items() if content == DELETED and TEST_NAME.search(p)]:
         look.append(f"tests deleted: {', '.join(gone[:5])}")
-    if any(p.endswith(".py") and files[p] != DELETED for p in code):
+    if any(files[p] != DELETED and (p.endswith(".py") or Path(p).suffix in sabotage.JS and not sabotage.is_test(p)) for p in code):
         last = _sabotages(project, task_id).get(repo.name)
         if not last or last.get("fingerprint") != fingerprint(start, files):
             look.append("nobody has checked whether the tests notice a mistake in this code: "

@@ -358,6 +358,15 @@ def test_the_summary_after_the_commit_and_with_a_deleted_test(shop):
     assert "tests deleted: test_old.py" in look(shop)
 
 
+def test_code_in_javascript_or_typescript_can_be_tried_too(shop):
+    git(shop["repo"], "add", "-A")
+    git(shop["repo"], "commit", "-q", "-m", "python")
+    git(shop["repo"], "branch", "-f", "main")
+    for path, warns in (("web/vite.config.ts", False), ("web/a.d.ts", False), ("style.css", False), ("web/cart.ts", True)):
+        write(shop["repo"] / path, "export const a = 1\n")
+        assert ("nobody has checked" in look(shop)) is warns, path
+
+
 def test_sabotage_is_kept_for_that_code_only(shop, capsys):
     code = case.main(["sabotage", "--project", "billing", "--task", "BIL-020", "--seconds", "40"])
     report = capsys.readouterr().out.strip().splitlines()[0]

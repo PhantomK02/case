@@ -1221,6 +1221,9 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--project")
     bd = sub.add_parser("board", help="open tasks and what has been checked of each one, in the terminal")
     bd.add_argument("--project", help="default: the project you are in, or all of them")
+    rt = sub.add_parser("retro", help="what has gone wrong more than once in a project, from its records (no model, changes nothing)")
+    rt.add_argument("--project", help="default: CASE_PROJECT or the project folder you are in")
+    rt.add_argument("--days", type=int, default=30, help="blocked calls of the last DAYS days (default 30)")
     ws = sub.add_parser("workspace", help="print a project's workspace folder")
     ws.add_argument("--project", required=True)
     sy = sub.add_parser("sync", help="regenerate workspace files")
@@ -1377,6 +1380,12 @@ def main(argv: list[str] | None = None) -> int:
             if hasattr(sys.stdout, "reconfigure"):
                 sys.stdout.reconfigure(errors="replace")  # a console that lacks some character of a title
             print(board.board(vaults, only))
+            return 0
+        if a.cmd == "retro":
+            import retro
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(errors="replace")
+            print(retro.retro(pick_project(vaults, a.project), max(1, min(a.days, 36500))))
             return 0
         if a.cmd in ("ask", "gemini"):
             project = pick_project(vaults, a.project)

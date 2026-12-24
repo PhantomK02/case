@@ -226,6 +226,7 @@ requests read `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN` (Cloud) or `BITBUCKET_
 case.py init                          set up CASE for the repo you are in, asking first
 case.py status --json [--project P]   read-only state for dashboards (schema in schemas/status.schema.json)
 case.py board [--project P]           open tasks and what has been checked of each one, in the terminal
+case.py retro [--project P]           what has gone wrong more than once, and what to change; it changes nothing itself
 case.py open [P | TASK] [-- ARGS]     for you: open Claude Code in the project's folder (default: that of the repo you are in)
 case.py workspace --project P         the project's folder
 case.py sync [--project P]            regenerate workspace files and the hub

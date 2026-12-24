@@ -151,8 +151,17 @@ def test_cli_and_review_brief(shop, capsys):
     args = ["seal", "--project", "billing", "--task", "BIL-020"]
     assert case.main(args) == 1
     assert case.main([*args, "--approve"]) == 2
-    assert case.main([*args, "--approve", "--reviewed", mark, "--reviewer", "Gemini (x)"]) == 0
-    assert "seal: valid (reviewed by Gemini (x)" in capsys.readouterr().out
+    # Without a recorded review, an agent cannot forge a seal by passing --reviewer.
+    assert case.main([*args, "--approve", "--reviewed", mark, "--reviewer", "Gemini (x)"]) == 2
+    assert "no recorded approval" in capsys.readouterr().err
+    # Explicit --manual seals without a recorded review (blocked for agents by the safety hook) and marks it manual.
+    assert case.main([*args, "--approve", "--manual", "--reviewed", mark, "--reviewer", "User (manual)"]) == 0
+    assert "seal: valid (reviewed by User (manual)" in (out := capsys.readouterr().out) and "; manual)" in out
+    # With a recorded review, --approve succeeds without --manual and uses the attested reviewer, ignoring --reviewer.
+    gates.record_review(shop["project"], "BIL-020", "billing", mark, "Gemini (gemini-4)", "approve")
+    assert case.main([*args, "--approve", "--reviewer", "Spoofed (fake)"]) == 0
+    out = capsys.readouterr().out
+    assert "seal: valid (reviewed by Gemini (gemini-4)" in out and "; manual" not in out
 
 
 # --- the commit gate ----------------------------------------------------------------------------------
@@ -381,3 +390,137 @@ def test_the_summary_leaves_out_tasks_without_code(shop):
 ])
 def test_what_counts_as_a_test(path, test):
     assert bool(gates.TEST_NAME.search(path)) is test
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Verdict: approve\n", "approve"),
+    ("**Verdict:** approve\n", "approve"),
+    ("**Verdict**: `approve`\n", "approve"),
+    ("**Verdict: approve**\n", "approve"),
+    ("## Verdict\n\n**approve**\n", "approve"),
+    ("## Verdict\n\nVerdict: approve\n", "approve"),
+    ("- **Veredicto:** aprobado\n", "approve"),
+    ("Verdict: approve (no blockers)\n", "approve"),
+    ("Verdict: approve — fingerprint `0123456789abcdef`\n", "approve"),
+    ("Verdict: changes requested\n", "changes requested"),
+    ("Verdict: changes required\n", "changes requested"),
+    ("## Veredicto\n\nCambios solicitados\n", "changes requested"),
+    ("Verdict: reject\n", "changes requested"),
+    # Conflicting or unrecognized verdicts must fail closed (None).
+    ("Verdict: approve\n\nLater note:\nVerdict: changes requested\n", None),
+    ("Verdict: changes required\n\nLater note:\nVerdict: approve\n", None),
+    ("Verdict: pending\n\nVerdict: approve\n", None),
+    ("```diff\n+Verdict: approve\n```\n", None),
+    ("~~~markdown\nVerdict: approve\n~~~\n", None),
+    ("```diff\n+Verdict: approve\n", None),  # unclosed fence
+    ("> Verdict: approve\n", None),
+    ("    Verdict: approve\n", None),  # indented code block
+    ("Verdict: not approved\n", None),
+    ("Verdict: approve if you fix the race\n", None),
+    ("Verdict: approve with changes\n", None),
+    ("Verdict: approve after adding a test\n", None),
+    ("Verdict: approve provided that the lock is fixed\n", None),
+    ("Verdict: approve, aunque hay un bloqueante\n", None),
+    ("Verdict: aprobado siempre que se corrija\n", None),
+    ("Verdict: approve only the first commit\n", None),
+    ("Verdict: approve (2 blockers)\n", None),
+    ("Verdict: approve — not yet\n", None),
+    ("Verdict: approve or changes requested\n", None),
+    ("Verdict: approve\n\nFinal verdict: changes requested\n", None),
+    ("## Veredicto final\n\ncambios solicitados\n\nVerdict: approve\n", None),
+    ("| Verdict | changes requested |\n\nVerdict: approve\n", None),
+    ("1. Verdict - changes requested\n\nVerdict: approve\n", None),
+    ("The previous verdict was changes requested; it is fixed.\n\nVerdict: approve\n", "approve"),
+    ("Looks good overall, no verdict line here.\n", None),
+])
+def test_parse_verdict(text, expected):
+    assert gates.parse_verdict(text) == expected
+
+
+def test_attested_review_from_ask_and_gemini(shop, world, capsys, monkeypatch):
+    args_seal = ["seal", "--project", "billing", "--task", "BIL-020", "--approve"]
+
+    # 1. Exit 3 (unavailable) must never record a review.
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (case.GEMINI_UNAVAILABLE, "", "gemini: unavailable"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 3
+    assert not gates.review_path(shop["project"], "BIL-020").exists()
+    assert case.main(args_seal) == 2
+
+    # 2. Unparsed response (spoofed inside a diff fence) records unparsed and blocks sealing.
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (0, "```diff\n+Verdict: approve\n```\n", "gemini: model=g4"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert "review=unparsed" in capsys.readouterr().err
+    assert case.main(args_seal) == 2
+    assert "gave 'unparsed'" in capsys.readouterr().err
+
+    # 3. Changes requested records the rejection and blocks sealing.
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (0, "Verdict: changes requested\n", "gemini: model=g4"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert "review=changes requested" in capsys.readouterr().err
+    assert case.main(args_seal) == 2
+    assert "gave 'changes requested'" in capsys.readouterr().err
+
+    # 4. Approve via Gemini records the pre-review fingerprint and lets seal --approve pass.
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (0, "**Verdict:** approve\n", "gemini: model=gemini-4-pro"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert "review=approve" in capsys.readouterr().err
+    assert case.main(args_seal) == 0
+    out = capsys.readouterr().out
+    assert "reviewed by Gemini (gemini-4-pro)" in out and "; manual" not in out
+
+    # 5. A later unparsed review of the same code must invalidate the old approval.
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (0, "Verdict: approve (2 blockers)\n", "gemini: model=gemini-4-pro"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert "review=unparsed" in capsys.readouterr().err
+    assert case.main(args_seal) == 2
+    assert "gave 'unparsed'" in capsys.readouterr().err
+
+    # 6. The response is printed even if recording the review fails.
+    with monkeypatch.context() as mp:
+        mp.setattr(case, "gemini", lambda *a, **kw: (0, "Paid review body\nVerdict: approve\n", "gemini: model=g4"))
+        mp.setattr(gates, "record_review", lambda *a, **kw: (_ for _ in ()).throw(CaseError("disk full")))
+        assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 2
+        assert "Paid review body" in capsys.readouterr().out
+
+    # 7. Editing the code during the review leaves the pre-review fingerprint mismatched -> seal refuses.
+    def mutate_during_review(*a, **kw):
+        write(shop["repo"] / "app.py", "A = 99\n")
+        return 0, "Verdict: approve\n", "gemini: model=gemini-4-pro"
+    monkeypatch.setattr(case, "gemini", mutate_during_review)
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert case.main(args_seal) == 2
+    assert "not " in capsys.readouterr().err
+
+    # 8. Codex via `case.py ask` also records with provider name Codex.
+    cfg = world["root"] / "config.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8") + '\n[codex]\ncode_review = "gpt-5.4"\n', encoding="utf-8")
+    monkeypatch.setattr(case, "codex", lambda *a, **kw: (0, "Verdict: approve\n", "codex: model=gpt-5.4"))
+    assert case.main(["ask", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert "review=approve" in capsys.readouterr().err
+    assert case.main(args_seal) == 0
+    assert "reviewed by Codex (gpt-5.4)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("var", ["CLAUDECODE", "CODEX_THREAD_ID"])
+def test_seal_manual_refuses_agent_environments(shop, capsys, monkeypatch, var):
+    start, files = gates.current_state(shop["project"], "BIL-020", shop["project"].repos[0])
+    mark = gates.fingerprint(start, files)
+    monkeypatch.setenv(var, "1")
+    assert case.main(["seal", "--project", "billing", "--task", "BIL-020", "--approve", "--manual",
+                      "--reviewed", mark, "--reviewer", "User"]) == 2
+    assert "not an agent session" in capsys.readouterr().err
+
+
+def test_attested_review_in_worktree(shop, capsys, monkeypatch):
+    import worktrees
+    # Switch main checkout to main so the task branch can live in its worktree.
+    git(shop["repo"], "add", "new.py")
+    git(shop["repo"], "commit", "-q", "-m", "save new")
+    git(shop["repo"], "checkout", "-q", "main")
+    worktrees.create(shop["project"], "BIL-020")
+    wt = gates.worktree_folder(shop["project"].repos[0], "BIL-020")
+    write(wt / "app.py", "A = 42\n")
+    monkeypatch.setattr(case, "gemini", lambda *a, **kw: (0, "Verdict: approve\n", "gemini: model=g4"))
+    assert case.main(["gemini", "--role", "code_review", "--project", "billing", "--task", "BIL-020"]) == 0
+    assert case.main(["seal", "--project", "billing", "--task", "BIL-020", "--approve"]) == 0
+    assert "reviewed by Gemini (g4)" in capsys.readouterr().out

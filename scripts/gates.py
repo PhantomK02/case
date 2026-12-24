@@ -206,6 +206,10 @@ def seal_path(project: Project, task_id: str) -> Path:
     return project.dir / RECORDS / "seals" / f"{task_id}.json"
 
 
+def review_path(project: Project, task_id: str) -> Path:
+    return project.dir / RECORDS / "reviews" / f"{task_id}.json"
+
+
 def load_seals(project: Project, task_id: str) -> dict[str, dict]:
     """{repo name: seal} of a task."""
     try:
@@ -213,6 +217,79 @@ def load_seals(project: Project, task_id: str) -> dict[str, dict]:
         return {k: v for k, v in data["repos"].items() if isinstance(v.get("files"), dict)}
     except (OSError, ValueError, KeyError, AttributeError):
         return {}
+
+
+def load_reviews(project: Project, task_id: str) -> dict[str, dict]:
+    """{repo name: recorded external review} of a task."""
+    try:
+        data = json.loads(review_path(project, task_id).read_text(encoding="utf-8"))
+        return {k: v for k, v in data["repos"].items() if isinstance(v, dict) and v.get("fingerprint")}
+    except (OSError, ValueError, KeyError, AttributeError):
+        return {}
+
+
+_FENCED_CODE = re.compile(r"(?m)^[ ]{0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:\n[ ]{0,3}\1[ \t]*$|\Z)", re.S)
+_VERDICT_INLINE = re.compile(
+    r"(?im)^[ ]{0,3}(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:\*{1,2}|`)?(?:verdict|veredicto)(?:\*{1,2}|`)?[ \t]*:"
+    r"(?:\*{1,2}|`)?[ \t]*(.*)$"
+)
+_VERDICT_HEADING = re.compile(
+    r"(?im)^[ ]{0,3}#{1,6}[ \t]+(?:\*{1,2}|`)?(?:verdict|veredicto)(?:\*{1,2}|`)?[ \t]*\n+(?:[ \t]*\n)*([^\n]+)"
+)
+_APPROVE_EXACT = re.compile(
+    r"(?i)^(?:\*{1,2}|`)?(?:approve|approved|aprobado)(?:\*{1,2}|`)?"
+    r"(?:[.!]"
+    r"|[ \t]*(?:—|--|-|\||,|:)[ \t]*(?:fingerprint[ \t]*:?[ \t]*)?`?[0-9a-f]{16}`?\.?"
+    r"|[ \t]*\([ \t]*(?:no blockers?|sin bloqueantes?|(?:fingerprint[ \t]*:?[ \t]*)?`?[0-9a-f]{16}`?)[ \t]*\)\.?"
+    r")?[ \t]*$"
+)
+_CHANGES_PREFIX = re.compile(
+    r"(?i)^(?:\*{1,2}|`)?(?:changes[ _-]?(?:requested|required)|cambios[ _-]?(?:solicitados|requeridos)"
+    r"|request[ _-]?changes|reject(?:ed)?|rechazado)(?:\*{1,2}|`)?(?=\s|$|[.,;):—-])"
+)
+
+
+# "Final verdict: changes requested", "| Verdict | changes requested |": not the line asked for, but it contradicts it.
+_OTHER_CHANGES = re.compile(
+    r"(?im)^\W*(?:\d+\W+)?(?:[\w-]+[ \t]+){0,2}(?:verdict|veredicto)(?:[ \t]+final)?\W+"
+    r"(?:changes[ _-]?(?:requested|required)|cambios[ _-]?(?:solicitados|requeridos)|request[ _-]?changes|reject|rechazado)"
+)
+
+
+def _classify_verdict_value(raw: str) -> str:
+    value = re.sub(r"^[ \t]*(?:[-*][ \t]+)?", "", raw).strip()
+    if _APPROVE_EXACT.match(value):
+        return "approve"
+    if _CHANGES_PREFIX.match(value):
+        return "changes requested"
+    return "other"
+
+
+def parse_verdict(text: str) -> str | None:
+    """Strict, fail-closed verdict parser: every Verdict/Veredicto line or heading counts; any qualifier outside the
+    closed approval forms or any conflicting verdicts return None."""
+    clean = _FENCED_CODE.sub("", text.replace("\r\n", "\n"))
+    clean = "\n".join(line for line in clean.splitlines() if not line.lstrip().startswith(">"))
+    found = {_classify_verdict_value(m.group(1)) for m in _VERDICT_INLINE.finditer(clean)}
+    for m in _VERDICT_HEADING.finditer(clean):
+        if not _VERDICT_INLINE.match(m.group(1)):
+            found.add(_classify_verdict_value(m.group(1)))
+    if found == {"approve"}:
+        return None if _OTHER_CHANGES.search(clean) else "approve"
+    if found == {"changes requested"}:
+        return "changes requested"
+    return None
+
+
+def record_review(project: Project, task_id: str, repo_name: str, reviewed: str, reviewer: str, verdict: str) -> dict:
+    """Record an external reviewer's verdict for one exact fingerprint in .case/reviews/<task>.json."""
+    entry = {"fingerprint": reviewed, "reviewer": reviewer, "verdict": verdict,
+             "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    path = review_path(project, task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"schema": 1, "task": task_id, "repos": {**load_reviews(project, task_id), repo_name: entry}}
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    return entry
 
 
 def current_state(project: Project, task_id: str, repo: Repo, base: str | None = None) -> tuple[str, dict[str, str]]:
@@ -232,16 +309,36 @@ def compare(now: dict[str, str], sealed: dict[str, str]) -> list[str]:
     return out + [f"not in the review: {p}" for p in sorted(now) if p not in sealed]
 
 
-def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: str | None = None,
-            base: str | None = None, timeout: int = 280) -> dict:
+def approve(project: Project, task_id: str, reviewed: str | None = None, reviewer: str | None = None,
+            name: str | None = None, base: str | None = None, timeout: int = 280, *,
+            require_review: bool = False) -> dict:
     """Seal the current state of the task's repo, if it is still the one that was reviewed and its tests pass."""
     repo, _ = task_repo(project, task_id, name)
     start, files = current_state(project, task_id, repo, base)
     if not files:
         raise CaseError(f"nothing to seal: '{repo.name}' has no change")
-    if fingerprint(start, files) != reviewed:
+    now_fp = fingerprint(start, files)
+    if reviewed and now_fp != reviewed:
         raise CaseError(f"the code is not the one that was reviewed: its fingerprint was {reviewed} and now it is "
-                        f"{fingerprint(start, files)}. Review the current change")
+                        f"{now_fp}. Review the current change")
+    attested = load_reviews(project, task_id).get(repo.name)
+    is_attested = bool(attested and attested.get("verdict") == "approve" and attested.get("fingerprint") == now_fp)
+    if require_review and not is_attested:
+        if attested and attested.get("verdict") != "approve":
+            raise CaseError(f"not sealed: the recorded review for '{repo.name}' gave '{attested.get('verdict')}', not approve")
+        if attested and attested.get("fingerprint") != now_fp:
+            raise CaseError(f"not sealed: the recorded approval for '{repo.name}' is for {attested.get('fingerprint')}, "
+                            f"not {now_fp}. Review the current change")
+        raise CaseError(f"not sealed: no recorded approval from a reviewer for '{repo.name}' ({now_fp}). "
+                        f"Run `casectl ask --role code_review --task {task_id}` first, or have the user seal it "
+                        f"with `--manual` in their own terminal")
+    final_reviewed = reviewed or (attested["fingerprint"] if is_attested else "")
+    final_reviewer = attested["reviewer"] if is_attested else (reviewer or "").strip()
+    if not final_reviewed or not final_reviewer:
+        raise CaseError("--approve needs --reviewed <fingerprint> and --reviewer <who>")
+    if now_fp != final_reviewed:
+        raise CaseError(f"the code is not the one that was reviewed: its fingerprint was {final_reviewed} and now it is "
+                        f"{now_fp}. Review the current change")
     import evals
     if problem := evals.missing(project, repo, files):
         raise CaseError(f"not sealed: {problem}")
@@ -261,8 +358,9 @@ def approve(project: Project, task_id: str, reviewed: str, reviewer: str, name: 
     if checks:
         if changed_files(repo.path, start) != files:
             raise CaseError("not sealed: running the tests changed files of the repo; ignore them in git or remove them")
-    seal = {"fingerprint": reviewed, "base": start, "files": files, "reviewer": reviewer, "verdict": "approve",
-            "checks": checks, "eval": evals.current(project, repo), "sealed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    seal = {"fingerprint": final_reviewed, "base": start, "files": files, "reviewer": final_reviewer, "verdict": "approve",
+            "attested": is_attested, "checks": checks, "eval": evals.current(project, repo),
+            "sealed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
     path = seal_path(project, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"schema": 1, "task": task_id, "repos": {**load_seals(project, task_id), repo.name: seal}}
@@ -319,6 +417,8 @@ def seal_report(project: Project, task_id: str, name: str | None = None, base: s
         return 1, "\n".join([*lines, "seal: none"])
     tests = ", ".join(f"{c['command']} (exit {c['exit']})" for c in seal["checks"]) or "the repo has no test_command"
     who = f"reviewed by {seal['reviewer']} on {seal['sealed_at'][:16].replace('T', ' ')}; tests: {tests}"
+    if seal.get("attested") is False:
+        who += "; manual"
     if ev := seal.get("eval"):
         who += f"; evaluation: {ev['score']:g} over {ev['cases']} cases"
     problems = seal_problems(repo, seal)

@@ -125,8 +125,11 @@ the `Agent` tool with type `case:code-reviewer`, which the safety hook keeps fro
 result and the findings table.` For a `red-team` audit without the other family, use type `case:red-team`.
 <!-- /solo-claude:launch-code-reviewer -->
 
-**Seal an approval.** With the verdict `approve`, record exactly what was reviewed:
-`python "$CASE_HOME/scripts/case.py" seal --task <ID> --approve --reviewed <fingerprint from the review> --reviewer "<who (model)>"`.
+**Seal an approval.** When `case.py ask --role code_review --task <ID>` returned `approve`, it already recorded the
+verdict and fingerprint in `.case/reviews/`; seal it with:
+`python "$CASE_HOME/scripts/case.py" seal --task <ID> --approve`.
+Without an external reviewer (single-model fallback), `seal --approve` requires `--manual`, which only the user may
+run in their own terminal: give them `casectl seal <ID> --approve --manual --reviewed <fingerprint> --reviewer "<who>"`.
 If it answers that the change has no evaluation, or one below the minimum, the task stays unsealed: give the user
 `casectl evaluate <ID>` for their own terminal, since it may cost money, and never run the evaluation yourself.
 If it answers that the code is not the one reviewed, the new change needs a review: never seal a fingerprint that no

@@ -111,6 +111,8 @@ deny = ['\\bgit\\b[^|;&]*\\bpush\\b']
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
     return {"root": tmp_path, "shop": shop, "billing": billing, "shop_repo": shop_repo, "billing_repo": billing_repo,
             "personal": personal, "work": work, "home": home,
             "hub": tmp_path / "hub", "inbox": tmp_path / "inbox", "library": tmp_path / "library"}

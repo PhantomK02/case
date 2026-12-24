@@ -59,7 +59,7 @@ Use the task's base branch, or the repo's default branch (`git symbolic-ref refs
 4. Report only what matters. Each finding has: severity (`blocker` or `should fix`), `path:line`, what is wrong,
    and a concrete failure scenario or evidence (input → wrong result, failing command). Style preferences are not
    findings unless the repo's own conventions say otherwise.
-5. Give the verdict: `approve` (no blockers) or `changes requested` (at least one blocker).
+5. Give the verdict on its own line, with nothing else on that line: `Verdict: approve` (no blockers) or `Verdict: changes requested` (at least one blocker).
 
 ### Hand back
 
